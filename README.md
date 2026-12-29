@@ -22,7 +22,7 @@ A live 3D office for your Claude Code sessions. Every session becomes a characte
 - **Resume.** Each session's details have a button that copies `cd <folder> && claude --resume <id>` (with `CLAUDE_CONFIG_DIR` for non-default profiles).
 - **What's left, in one place.** The right panel is split: this floor (people, session, log) on top, all floors (What's left, Guide) below — drag the handle to resize or double-click to fold. What's left (`L`) lists every session grouped by project: what's waiting on you (approvals, sessions that **asked you a question and stopped**, stuck sessions), remaining todos from Claude's checklists, and uncommitted/unpushed changes. Click a row to jump to that session; `/todo` in Telegram.
 - **Replay a day.** The hub records session states every 15 seconds (changes only, `data/timeline/`, kept 14 days). Press Replay at the top to fast-forward any day (60×–3600×, drag the time bar); the sky and wall clock follow the replayed time. Live updates resume when you go back to live.
-- **Daily and weekly summary.** Active time, tool calls, lines changed, output tokens and sessions per project, for today or the last 7 days (Recent activity → Summary). Stored on the hub in `data/stats.json`.
+- **Daily and weekly summary.** Active time, tool calls, lines changed, output tokens and sessions per project, for today or the last 7 days (Summary button at the top). Stored on the hub in `data/stats.json`.
 - **Git status per floor.** Uncommitted changes and unpushed commits for each project's checkouts (counts only). On macOS the collector needs Full Disk Access to read repos inside Desktop or Documents; the Guide tab's setup checklist shows how.
 - **Session details.** Speech bubbles with Claude's last words, the current tool and target, todo checklists, a context-window gauge, a tool timeline, and a recent-activity feed.
 - **Optional extras.** Approve or deny permission prompts from the dashboard, send a message into a session, and show the 5-hour/weekly usage limits.
@@ -69,6 +69,14 @@ Then open **http://127.0.0.1:3006**.
 ```
 
 Newer models (e.g. Opus 5.5) do not get Claude Code's todo tools by default; `--todo-tools` adds `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` to `settings.json`. The dashboard's guide tab has a setup checklist that shows what is still missing on each computer.
+
+**Optional — Schedule tab:** install the schedule skill, then run `/progress` in a project's Claude session. Claude writes that project's milestones and due dates to `~/.claude-office/progress/<project>.json`; the collector reads it and the dashboard's Schedule tab shows progress (completed milestones / total), the next milestone and days left for every project, including ones with no open session.
+
+**Grouping floors and work types.** With many projects, sort floors into groups: create up to 7 groups on the admin page ("Grouping") and the building gathers floors into zones (click a zone header to fold it), while the feed panel's **Map** shows group > floor > session as tiles. Each session gets a work type (feature, bug fix, refactor, research, docs, test & review, release & ops) picked from its title, to-dos and tools, and the **Summary** adds active time by group and by work type. Pick a type in the session detail to pin it. **Sort with AI** drafts groups and relabels the visible sessions with the Claude Code CLI on the hub computer: only when you click, project names, session titles and to-do titles go to Anthropic and it uses a little of the subscription signed in there. It never overwrites what you set by hand. A hub without the CLI (Docker) still has rule-based types and manual groups.
+
+```bash
+/usr/bin/python3 hooks/install_hooks.py --progress --apply   # Windows: py hooks\install_hooks.py --progress --apply
+```
 
 ## Characters
 
@@ -148,6 +156,7 @@ Your prompts, command text, and file contents are never sent. Turn speech bubble
 | `OFFICE_TOKEN` | both | | required for writes (collector, settings, images, messages) when set |
 | `OFFICE_READ_TOKEN` | hub | | when set, viewing (dashboard, admin, state, summary, replay) also needs a token; browsers remember it for a year. `OFFICE_TOKEN` works too |
 | `OFFICE_TELEGRAM_TOKEN` | hub | | Telegram bot token from @BotFather; turns on the Telegram bridge |
+| `OFFICE_CLAUDE_BIN` · `OFFICE_CLAUDE_CONFIG_DIR` | hub | (auto) | Claude Code CLI used by "Sort with AI", and the signed-in Claude config folder to use. Empty = PATH/common install paths and `~/.claude` |
 
 The collector reads `~/.claude` and Orca profiles (`~/Library/Application Support/orca/claude-profiles/*/home`). After editing `.env`, re-run `docker compose up -d` for the hub and the install command for the collector.
 
@@ -213,6 +222,7 @@ What you get:
 
 - **Notifications**, one line each: waiting for approval, done (turns longer than 60 seconds by default), stuck. Pick types, the threshold and detail level in `/admin`. **Reply** to a notification to message that session.
 - **One session in Telegram**: `/status` (numbered list, ready-to-receive sessions first) then `/use N`, or **Attach to Telegram** in a session's details. What you write goes to that session, and **each turn's last reply** comes back as one line (floor, session title, first sentence); `/more` sends the full reply, formatted (or set Reply format to Full in `/admin`). `/stop` detaches. Attached sessions move to a "Telegram" floor at the top, with the bot assistant in the meeting room and linked people in the lounge.
+- **Batch notifications**: pick an interval (15 minutes to 4 hours) on the admin page and done/stuck notifications arrive as one summary per interval (one line per session: finished turns and total time) instead of one message each. Approvals are always sent right away; what piles up during quiet hours arrives when they end.
 - **Quiet hours**: a time range (hub computer's time, may cross midnight) when only the chosen notifications are sent (approvals by default). Attached-session replies always come.
 - **Approve from Telegram** (off by default): Allow once / Deny buttons with the command preview. Needs dashboard approvals (above) too.
 - **Telegram session**: `sh scripts/telegram-session.sh <folder> [claude args]` starts `claude --settings '{"crossSessionInbound":"accept"}'`, so only that session accepts messages without terminal approval, even in bypass mode; `/status` marks it 📨. Messages are never treated as your consent, so its own permission prompts still appear (turn on Telegram approvals or start it with e.g. `--permission-mode acceptEdits`).

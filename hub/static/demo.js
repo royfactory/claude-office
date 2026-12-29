@@ -44,6 +44,18 @@
     quiet("o1", "old-prototype", "Spike: websockets", 300),
     quiet("o2", "design-system", "Button tokens", 180),
   ];
+  // 명시한 경우에만 실제 프로젝트 수를 맞춘다. 가상 Telegram은 제외한다.
+  const requested = Number(new URLSearchParams(location.search).get("projects"));
+  const extras = [];
+  if (Number.isInteger(requested) && requested >= 6 && requested <= 100) {
+    if (requested === 6) others.pop();
+    for (let i = 0; i < requested - 7; i++) {
+      const project = ["search", "billing", "portal", "events", "catalog", "worker", "metrics", "auth", "mail", "reports", "studio", "gateway", "cache", "sync", "export", "preview", "editor", "assets"][i] || "service-" + i;
+      extras.push(project);
+      others.push(base("extra" + i, project, ["Fix imports", "Review tests", "Release preview"][i % 3],
+        { kind: i % 4 === 3 ? "idle" : "working", stalled: i === 1, tool: "Read", target: "index.ts", lastActivity: T0 - 5000 }));
+    }
+  }
   const sub = (id, type, description, tool, target) => ({ id, type, description, tool, target, since: now(), tools: 3, say: "" });
   // 이 시간표를 되풀이한다(초): 방을 옮기고, 서브에이전트가 엘리베이터로 오고, 승인을 기다리고, 일을 마치고 쉰다
   const START = JSON.parse(JSON.stringify(web));
@@ -83,12 +95,43 @@
     return {
       version, now: t, config,
       hosts: [{ host: "macbook", age: 0.4, online: true, count: agents.length, checklistRule: true,
-        setup: { roots: 1, hooks: 1, approveHook: 0, statusline: 1, todoTools: 1, os: "mac", messagesEnv: false, approveEnv: false, gitDenied: 0 },
+        setup: { roots: 1, hooks: 1, approveHook: 0, statusline: 1, todoTools: 1, progressSkill: 1, os: "mac", messagesEnv: false, approveEnv: false, gitDenied: 0 },
         sys: { cpu: wave(7), gpu: wave(11) - 20, mem: 62 + Math.round(4 * Math.sin(t / 30)), disk: 58, memTotal: 34359738368, diskTotal: 994662584320, ts: Math.round(t) } }],
       agents, messaging: { ready: false, auth: false }, messages: [], approvals: [], approvalsReady: false,
       telegram: { enabled: true, bot: "office_bot", ok: true, error: "", pairing: false, log: tlog,
         links: [{ id: "demo01", name: "Alex", muted: false, filter: {}, bind: { host: "macbook", session: "m1", at: T0 - 300 } }] },
+      progress: plans(t), atlas: atlasFor(agents),
     };
+  }
+
+  // 일정 탭: 프로젝트마다 마일스톤(오늘 기준으로 날짜를 만든다)
+  function plans(t) {
+    const day = n => { const d = new Date((t + n * 86400) * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+    const row = (project, goal, end, next, risk, ago, ms) => {
+      const done = ms.filter(m => m.st === "completed").length;
+      return { project, goal, due: day(end), next, risk, ts: Math.round(t - ago * 3600), host: "macbook", ms, done, total: ms.length, pct: Math.round(100 * done / ms.length) };
+    };
+    const m = (title, n, st) => ({ t: title, due: day(n), st });
+    return [
+      ...extras.map((project, i) => row(project, "Launch", i + 4, "Review", "", 1,
+        [m("Setup", -4, "completed"), m("Review", i - 1, "in_progress"), m("Launch", i + 4, "pending")])) ,
+      row("api-server", "v2 API launch", 9, "Finish the rate limiter", "", 3, [m("Auth rewrite", -12, "completed"), m("Rate limiter", -2, "in_progress"), m("DB migration", 4, "pending"), m("Load test", 9, "pending")]),
+      row("mobile-app", "Store release 1.4", 12, "Verify APNs token refresh on device", "Store review time is unknown", 30, [m("Push notifications", 3, "in_progress"), m("Dark mode", 7, "pending"), m("Store listing", 12, "pending")]),
+      row("web-app", "Checkout redesign", 21, "Wire up promo codes", "", 1, [m("Cart summary", -6, "completed"), m("Promo codes", 5, "in_progress"), m("E2E tests stable", 10, "pending"), m("Rollout", 21, "pending")]),
+      row("docs-site", "Docs refresh", -1, "", "", 50, [m("Landing copy", -8, "completed"), m("API reference", -1, "completed")]),
+    ];
+  }
+
+  // 분류: 층 묶음과 세션의 작업 종류(허브는 제목·할 일·도구로 고른다 — 여기서는 제목의 낱말만 본다)
+  const ATLAS = { groups: ["Products", "Platform", "Content"], ai: { ready: false, running: false, done: 0, total: 0, error: "", at: 0 },
+    projects: { "web-app": "Products", "mobile-app": "Products", "api-server": "Platform", "ml-pipeline": "Platform", "infra": "Platform", "docs-site": "Content" } };
+  extras.forEach((project, i) => { ATLAS.projects[project] = ATLAS.groups[i % 3]; });
+  const WORK_WORDS = [["fix", /fix|bug|flaky|crash/i], ["test", /test|review|e2e/i], ["docs", /docs|readme|copy/i], ["ops", /deploy|release|upgrade|migrat|infra/i],
+    ["refactor", /refactor|cleanup|rewrite/i], ["research", /investigat|research|\bdesign|explor/i], ["feature", /./]];
+  function atlasFor(agents) {
+    const work = {};
+    for (const a of agents) work[(a.host || "macbook") + "/" + a.id] = WORK_WORDS.find(([, re]) => re.test(a.title || ""))[0];
+    return { groups: ATLAS.groups, projects: ATLAS.projects, work, ai: ATLAS.ai };
   }
 
   // 요약(/api/stats): 지난 7일 하루씩, 그럴듯한 고정 값
@@ -103,6 +146,8 @@
         projects[p] = { active: Math.round((4200 - k * 700 + seed * 260) * scale), tools: Math.round((310 - k * 45 + seed * 20) * scale),
           add: Math.round((900 - k * 150 + seed * 60) * scale), del: Math.round((260 - k * 40 + seed * 15) * scale),
           out: Math.round((180000 - k * 30000 + seed * 9000) * scale), sessions: Math.max(1, 4 - k + (seed % 3)) };
+        const act = projects[p].active, mix = [["feature", .5], ["fix", .2], ["test", .14], ["docs", .1], ["ops", .06]];
+        projects[p].work = Object.fromEntries(mix.map(([w, share], j) => [w, Math.round(act * (j === k % 5 ? share + .1 : share * .9))]));
       });
       days.push({ date: key, projects });
     }
@@ -158,6 +203,7 @@
     if (path === "config") return json(config);
     if (path === "state") return json(snapshot());
     if (path === "stats") return json(stats());
+    if (path === "atlas" && method === "GET") return json({ groups: ATLAS.groups, projects: Object.fromEntries(Object.entries(ATLAS.projects).map(([p, g]) => [p, { g, by: "ai" }])), known: Object.keys(ATLAS.projects), max: 7, ai: ATLAS.ai });
     if (path === "timeline/days") return json({ days: [timeline().date] });
     if (path === "timeline") return json(timeline());
     if (path === "assets" && method === "GET") return json([]);

@@ -12,6 +12,8 @@
                                                  이미 있으면(@다른 파일로 불러오는 것까지 한 단계 확인) 그대로 둔다. 백업을 남긴다
   --todo-tools                                   "env" 에 CLAUDE_CODE_ENABLE_TODO_TOOLS=1 을 넣어 할 일 도구(TaskCreate…)를 켠다.
                                                  새 모델은 이게 없으면 할 일 도구가 빠져 체크리스트가 생기지 않는다. --remove 는 건드리지 않는다
+  --progress                                     그 설정 폴더의 skills/progress 에 일정·진척 스킬(/progress)을 넣는다.
+                                                 대시보드 「일정」 탭이 이 스킬이 쓴 파일을 읽는다. 내용이 바뀌었으면 새것으로 바꾼다. --remove 는 건드리지 않는다
   --settings <경로>                              기본 ~/.claude/settings.json 대신 다른 설정 파일
 
 이 스크립트가 넣은 항목은 명령에 claude_office_hook.py 가 들어 있는 것으로 알아본다. 다시 --apply 하면
@@ -237,6 +239,41 @@ def add_rule(md_path):
     return True, backup
 
 
+# ---------- 일정·진척 스킬 ----------
+SKILL_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skills", "progress", "SKILL.md")
+SKILL_MARK = "claude-office"   # 우리 스킬 파일인지 알아보는 글자(다른 사람이 만든 progress 스킬은 덮어쓰지 않는다)
+
+
+def skill_path(settings_path):
+    """설정 파일과 같은 폴더의 skills/progress/SKILL.md."""
+    return os.path.join(os.path.dirname(os.path.abspath(settings_path)), "skills", "progress", "SKILL.md")
+
+
+def skill_state(dst):
+    """'same'(이미 같은 내용) · 'ours'(예전 우리 것) · 'other'(다른 progress 스킬) · 'none'(없음)."""
+    try:
+        with open(dst, encoding="utf-8-sig") as f:
+            cur = f.read()
+    except OSError:
+        return "none"
+    with open(SKILL_SRC, encoding="utf-8") as f:
+        src = f.read()
+    return "same" if cur == src else "ours" if SKILL_MARK in cur else "other"
+
+
+def add_skill(dst):
+    """스킬 파일을 넣는다. skill_state 의 앞 상태를 돌려준다('other' 면 손대지 않았다)."""
+    st = skill_state(dst)
+    if st in ("none", "ours"):
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(SKILL_SRC, dst)
+    return st
+
+
+SKILL_MSG = {"none": "일정·진척 스킬을 넣었다: %s", "ours": "일정·진척 스킬을 새것으로 바꿨다: %s", "same": "일정·진척 스킬은 이미 있다: %s",
+             "other": "다른 progress 스킬이 있어 그대로 두었다(직접 합치거나 이름을 바꾼다): %s"}
+
+
 def with_todo_tools(settings):
     """settings 의 "env" 에 할 일 도구를 켜는 값을 넣는다(다른 env 는 그대로)."""
     out = json.loads(json.dumps(settings))
@@ -285,6 +322,7 @@ def main(argv=None):
     ap.add_argument("--statusline", action="store_true", help="사용 한도를 읽는 상태 표시줄도 건다(원래 것은 이어서 돈다)")
     ap.add_argument("--todo-tools", action="store_true", help="env 에 CLAUDE_CODE_ENABLE_TODO_TOOLS=1(할 일 도구 켜기)")
     ap.add_argument("--rule", action="store_true", help="그 설정 폴더의 CLAUDE.md 에 할 일 체크리스트 규칙을 덧붙인다(없을 때만)")
+    ap.add_argument("--progress", action="store_true", help="그 설정 폴더에 일정·진척 스킬(/progress)을 넣는다")
     args = ap.parse_args(argv)
     path = os.path.abspath(os.path.expanduser(args.settings))
 
@@ -322,7 +360,13 @@ def main(argv=None):
         out, keep = with_statusline(out, path, args.python)
     if args.todo_tools:
         out = with_todo_tools(out)
+    if args.progress and not os.path.isfile(SKILL_SRC):
+        print("스킬 파일을 찾지 못했다: %s" % SKILL_SRC, file=sys.stderr)
+        return 1
     if args.apply:
+        if args.progress:
+            dst = skill_path(path)
+            print(SKILL_MSG[add_skill(dst)] % dst)
         if args.rule:
             md = claude_md(path)
             added, mbak = add_rule(md)
@@ -345,6 +389,10 @@ def main(argv=None):
     if args.rule:
         md = claude_md(path)
         print("[미리 보기] %s" % ("규칙이 이미 있어 그대로 둔다: " + md if has_rule(md) else "%s 끝에 덧붙인다:\n%s" % (md, RULE)))
+    if args.progress:
+        dst = skill_path(path)
+        print("[미리 보기] %s" % {"none": "일정·진척 스킬을 넣는다: ", "ours": "일정·진척 스킬을 새것으로 바꾼다: ", "same": "일정·진척 스킬이 이미 있어 그대로 둔다: ",
+                              "other": "다른 progress 스킬이 있어 그대로 둔다: "}[skill_state(dst)] + dst)
     if args.statusline:
         print("[미리 보기] \"statusLine\" 을 다음으로 바꾼다(원래 것은 %s 에 적어 두고 이어서 돌린다):" % next_file(path))
         print(json.dumps(out["statusLine"], ensure_ascii=False, indent=2))

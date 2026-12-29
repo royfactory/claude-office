@@ -30,12 +30,7 @@
   /* 오른쪽 패널 = 탭. 고른 탭 하나가 패널 높이를 다 쓰고, 넘치면 그 안에서 스크롤한다 */
   aside.right { border-left: 1px solid var(--border); display: flex; flex-direction: column; gap: 0; overflow: hidden; }
   .rp { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
-  .rp.top { flex: 1 1 auto; }
-  .rp.bottom { flex: 0 0 var(--bh, 38%); }
-  .rp-grip { flex: none; height: 14px; margin: 2px 0; cursor: row-resize; position: relative; touch-action: none; }
-  .rp-grip::after { content: ""; position: absolute; left: 50%; top: 5px; width: 44px; height: 4px; margin-left: -22px; border-radius: 4px; background: var(--border-2); }
-  .rp-grip:hover::after { background: var(--brand); }
-  aside.right.bottom-min .rp.bottom { flex-basis: 34px; } aside.right.bottom-min .rp.bottom .pane { display: none; }
+  .rp { flex: 1 1 auto; }
   .tabs.two { grid-template-columns: repeat(2, 1fr); }
   .tabs { flex: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 3px; background: var(--surface);
           border: 1px solid var(--border); border-radius: 10px; }
@@ -254,6 +249,37 @@
   .lf-q { color: var(--text-dim); font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lf-t { margin: 0; padding-left: 16px; list-style: none; color: var(--text-dim); display: grid; gap: 1px; }
   .lf-t li.in_progress { color: var(--text); } .lf-t i { width: 14px; font-size: 10px; }
+  /* 일정: 프로젝트마다 진척 막대 · 다음 마일스톤 · 남은 날. 눌러서 마일스톤을 펼친다. 탭 배지는 기한 지난 프로젝트 수 */
+  .tabs em#planN:not(:empty) { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--bad); color: #fff !important;
+                               line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+  .pl-s { display: grid; gap: 4px; padding: 8px; border-radius: 8px; cursor: pointer; border-top: 1px solid var(--border); font-size: 12px; }
+  .pl-s:first-child { border-top: 0; } .pl-s:hover { background: rgba(255,255,255,.04); }
+  .pl-h { display: flex; gap: 6px; align-items: center; min-width: 0; }
+  .pl-h .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-hi); font-size: 13px; }
+  .pl-h .badge, .pl-h .lf-tag { flex: none; }
+  .pl-h .pl-pct { flex: none; color: var(--text-hi); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .pl-chev { flex: none; width: 10px; font-size: 9px; color: var(--text-dim2); transition: transform .15s; }
+  .pl-s.open .pl-chev { transform: rotate(90deg); }
+  .lf-tag.late { color: var(--bad); border-color: var(--bad); } .lf-tag.soon { color: var(--warning); border-color: var(--warning); }
+  .lf-tag.fin { color: var(--good); border-color: var(--good); }
+  .pl-bar { height: 5px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+  .pl-bar i { display: block; height: 100%; border-radius: 999px; background: var(--brand); }
+  .pl-s.late .pl-bar i { background: var(--bad); } .pl-s.fin .pl-bar i { background: var(--good); }
+  .pl-n { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pl-n b { color: var(--text); font-weight: 600; } .pl-n .warn { color: var(--warning); }
+  .pl-d { display: none; gap: 6px; padding-top: 4px; cursor: default; }
+  .pl-s.open .pl-d { display: grid; }
+  .pl-d p { margin: 0; color: var(--text-dim); line-height: 1.5; } .pl-d p i { width: 14px; font-size: 10px; }
+  .pl-d p.risk { color: var(--warning); }
+  .pl-ms { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
+  .pl-ms li { display: flex; gap: 6px; align-items: baseline; color: var(--text-dim); }
+  .pl-ms li i { flex: none; width: 14px; font-size: 10px; text-align: center; }
+  .pl-ms li span { flex: 1; min-width: 0; } .pl-ms li small { flex: none; color: var(--text-dim2); font-variant-numeric: tabular-nums; }
+  .pl-ms li.completed span { text-decoration: line-through; color: var(--text-dim2); } .pl-ms li.completed i { color: var(--good); }
+  .pl-ms li.in_progress { color: var(--text-hi); font-weight: 600; } .pl-ms li.in_progress i { color: var(--info); }
+  .pl-ms li.late small { color: var(--bad); font-weight: 700; }
+  .pl-f { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; color: var(--text-dim2); font-size: 11px; }
+  .pl-f span { margin-right: auto; }
   .mem-sum { margin: 0 0 8px; color: var(--text-dim); font-size: 12px; } .mem-sum b { color: var(--text-hi); }
   .sysbar button.sg { border: 0; padding: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; text-align: left; }
   .idle-note { margin: 8px 0; padding: 8px 10px; border-radius: 8px; background: rgba(251,191,36,.08); border: 1px solid rgba(251,191,36,.25); font-size: 12px; color: var(--text); }
@@ -367,7 +393,7 @@
   .topr button { background: rgba(255,255,255,.95); color: #0f172a; font-size: 11px; padding: 3px 9px; border-radius: 999px; border: 0; white-space: nowrap; }
   .topr button:hover { background: #fff; }
   .topr button.on { background: #fde68a; color: #78350f; }
-  .stage.replaying #replayBtn { background: #c4b5fd; color: #2e1065; }
+  .app:has(.stage.replaying) #replayBtn { background: #c4b5fd; color: #2e1065; }
   .live.replay { background: #7c3aed !important; color: #fff !important; }
   /* 하루 다시보기 막대: 아래 가운데(최근 소식 위) */
   #replayBar { left: 50%; transform: translateX(-50%); bottom: calc(var(--feedH) + 12px); display: flex; gap: 8px; align-items: center;
@@ -449,7 +475,48 @@
   #feedSearch { margin-left: auto; width: 200px; padding: 4px 10px; font-size: 12px; border-radius: 999px; background: var(--bg-2); color: var(--text-hi);
                 border: 1px solid var(--border-2); }
   #tlWin { padding: 3px 6px; font-size: 12px; }
-  .stage:not(.view-tl) .tl-only, .stage:not(.view-news) .news-only, .stage:not(.view-sum) .sum-only { display: none !important; }
+  .stage:not(.view-tl) .tl-only, .stage:not(.view-news) .news-only, .stage:not(.view-sum) .sum-only, .stage:not(.view-map) .map-only { display: none !important; }
+  /* 지도: 바깥 상자(묶음·작업 종류) 안에 층 타일. 넓이 = 세션 수 */
+  #atlasMap { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+  #atlasMap .mg { position: absolute; border-radius: 8px; background: color-mix(in srgb, var(--c) 9%, var(--surface)); border: 1px solid color-mix(in srgb, var(--c) 35%, transparent); overflow: hidden; }
+  #atlasMap .mg h5 { margin: 0; height: 20px; padding: 0 7px; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-hi); }
+  #atlasMap .mg h5 i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
+  #atlasMap .mg h5 b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+  #atlasMap .mg h5 em { font-style: normal; color: var(--text-dim2); font-variant-numeric: tabular-nums; }
+  #atlasMap .mt { position: absolute; display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; padding: 4px 6px; border-radius: 5px; border: 1px solid transparent; background: color-mix(in srgb, var(--c) 16%, var(--surface-2));
+                  color: var(--text-dim); text-align: left; font: inherit; font-size: 11px; overflow: hidden; cursor: pointer; }
+  #atlasMap .mt:hover { border-color: var(--c); } #atlasMap .mt.cur { border-color: var(--warning); }
+  #atlasMap .mt.busy { background: color-mix(in srgb, var(--c) 34%, var(--surface-2)); color: var(--text); }
+  #atlasMap .mn { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
+  #atlasMap .mn b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-hi); font-size: 11.5px; }
+  #atlasMap .mn em { margin-left: auto; flex: none; font-style: normal; color: var(--text-dim2); font-variant-numeric: tabular-nums; }
+  #atlasMap ul { margin: 3px 0 0; padding: 0; list-style: none; }
+  #atlasMap li { height: 16px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #atlasMap li i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 5px; background: var(--sc); vertical-align: 1px; }
+  #atlasMap .map-hint { position: absolute; left: 10px; right: 10px; bottom: 8px; margin: 0; padding: 6px 10px; border-radius: 8px; background: var(--surface-3); color: var(--text-dim); font-size: 12px; }
+  #mapAi { display: inline-flex; gap: 8px; align-items: center; } #mapAi small { color: var(--text-dim2); font-size: 11px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #mapAi .err { color: var(--bad); }
+  /* 요약의 분류별 집계 */
+  #summary .side { display: grid; gap: 12px; align-content: start; min-width: 0; }
+  #summary .cut h5 { margin: 0 0 6px; font-size: 11.5px; font-weight: 600; color: var(--text-dim); }
+  #summary .cr { display: grid; grid-template-columns: 84px 1fr auto; gap: 8px; align-items: center; font-size: 11.5px; margin: 3px 0; }
+  #summary .cr .cn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+  #summary .cr .cb { height: 6px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+  #summary .cr .cb i { display: block; height: 100%; border-radius: 999px; background: var(--c); }
+  #summary .cr em { font-style: normal; color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  /* 작업 종류 태그 */
+  .wk { display: inline-block; font-size: 10px; line-height: 14px; padding: 0 5px; margin-right: 5px; border-radius: 999px; color: var(--c); border: 1px solid color-mix(in srgb, var(--c) 55%, transparent); white-space: nowrap; }
+  .lf-tag.wk { color: var(--c); border-color: color-mix(in srgb, var(--c) 55%, transparent); }
+  .wk-row { display: flex; gap: 7px; align-items: center; margin: 8px 0; font-size: 12px; color: var(--text-dim); } .wk-row i { color: var(--c); }
+  .wk-row select { font-size: 12px; padding: 2px 6px; }
+  /* 층 구역(묶음) */
+  .zone { display: flex; gap: 6px; align-items: center; padding: 3px 8px; font-size: 10.5px; color: var(--text-dim); cursor: pointer; user-select: none;
+          background: color-mix(in srgb, var(--c) 14%, #0a0f1a); border-bottom: 2px solid #05080f; border-left: 3px solid var(--c); }
+  .zone b { color: var(--c); font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .zone small { margin-left: auto; flex: none; color: var(--text-dim2); } .zone i { font-size: 8px; transition: transform .15s; }
+  .zone.off i { transform: rotate(-90deg); } .zone:hover { filter: brightness(1.25); }
+  #floors.zoned .story { border-left: 3px solid var(--g, transparent); }
+  .story.zhide { display: none; }
   /* 요약: 위에 숫자 칸, 가운데 하루씩 활동 시간 막대(7일), 아래 프로젝트 표 */
   .sum-note { margin-left: auto; font-size: 11px; color: var(--text-dim2); }
   #summary { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 10px 18px; align-content: start; padding-right: 4px; }
@@ -677,20 +744,254 @@
     .limits { margin: 8px -16px -12px; }
     .topr { flex-wrap: wrap; justify-content: flex-end; left: 60px; }
   }
+  /* 모든 층의 상태와 도구는 무대 밖에서 항상 같은 자리에 둔다. */
+  .app { grid-template-rows: auto minmax(0,1fr); --lw: clamp(256px,21vw,320px); --rw: clamp(296px,24vw,368px); }
+  .overview { position: relative; grid-column: 1/-1; display: flex; align-items: center; gap: 16px; padding: 10px 16px;
+    background: #101c30; border-bottom: 1px solid #2b405a; z-index: 10; }
+  .overview strong { color: #f1f5f9; font-size: 17px; letter-spacing: -.4px; white-space: nowrap; }
+  .overview strong i { color: #5eead4; margin-right: 6px; }
+  .overview #attn, .overview .topr { position: static; transform: none; flex-wrap: wrap; }
+  .overview .topr { margin-left: auto; flex: none; }
+  .overview .topr :is(button,a,.live) { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; border-radius: 8px; font-size: 12px; background: #1b2d47; color: #e2e8f0; }
+  .overview .topr :is(button,a):hover, .overview .topr button.on { background: #334c6c; }
+  .overview #attnList { top: 100%; left: 168px; transform: none; max-height: 48vh; }
+  .overview #attn .ac { animation: none; border-radius: 8px; min-height: 32px; box-shadow: none; }
+  #attn .ac-approval { color: #431407; background: #fdba74; }
+  #attn .ac:disabled { background: transparent; color: #b6c7dc; border-color: #354963; cursor: default; }
+  #scene, #labels { top: 34px; height: max(1px, calc(100% - var(--feedH) - 34px)); }
+  #labels { overflow: visible; }
+  .stage.feed-open { --feedH: 36%; }
+  #floorBadge { background: #122239ed; color: #f1f5f9; min-height: 32px; border-radius: 8px; }
+  #floorBadge small { color: #becde0; }
+  .zone { font-size: 12px; padding-block: 6px; }
+  .zone small, .story .cnt, .story.under .info b, .story .info b { color: #b6c7dc; }
+  .story.busy, .story.busy.cur { background: #182942; box-shadow: none; }
+  .story.busy::before { display: none; }
+  .story.busy .info b { color: #f1f5f9; }
+  .story .info b { font-size: 13px; }
+  .story.cur:is(.busy,:not(.busy)) { background: #123e48; box-shadow: inset 4px 0 #5eead4; }
+  .story:not(.zhide):hover { background: #253c57; }
+  .story { flex-wrap: wrap; row-gap: 4px; }
+  .floorDetail { min-width: 0; flex: 0 0 100%; display: flex; gap: 6px; align-items: center; color: #b9ccdf; font-size: 12px; }
+  .floorDetail .kinds { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .floorDetail .urgent { color: #fdba74; flex: none; max-width: 45%; }
+  .floorDetail .milestone { margin-left: auto; display: flex; gap: 5px; align-items: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .milestone i { width: 32px; height: 5px; border-radius: 4px; background: linear-gradient(to right,#5eead4 var(--pct),#42546d var(--pct)); }
+  .milestone.late { color: #fda4af; }
+  .app :focus-visible { outline: 2px solid #67e8f9; outline-offset: -2px; }
+  @media (max-width: 1150px) { .overview .topr .lbl { display: none; } }
+  @media (max-width: 860px) {
+    .overview { order: -2; flex-wrap: wrap; gap: 8px; padding: 10px; }
+    .overview strong { font-size: 15px; }
+    .overview .topr { gap: 4px; }
+    .overview #attn .ac { padding-inline: 8px; }
+    .overview #attn { order: 1; width: 100%; }
+    .overview #attnList { left: 10px; }
+    .stage { order: -1; height: clamp(420px,105vw,620px); }
+    .stage.feed-open { height: clamp(560px,140vw,760px); --feedH: 40%; }
+    #floorBadge { display: flex; max-width: 92%; }
+    .tower { max-height: none; flex: auto; }
+    .bldg { flex: auto; }
+  }
+  /* 전 층을 가로로 훑고 선택한 사무실과 상세 정보를 아래에서 본다. */
+  .app { grid-template-columns: minmax(0,1fr) var(--rw); grid-template-rows: auto auto minmax(0,1fr); --rw: clamp(340px,30vw,500px); }
+  aside.left { grid-column: 1/-1; grid-row: 2; display: grid; grid-template-columns: 1fr minmax(240px,28%) minmax(255px,28%); gap: 0 18px;
+    padding: 8px 14px 0; border: 0; border-bottom: 1px solid var(--border-2); }
+  .stage { grid-column: 1; grid-row: 3; }
+  aside.right { grid-column: 2; grid-row: 3; }
+  .left .bldg { grid-column: 1/-1; grid-row: 1; min-width: 0; }
+  .left .player { grid-row: 2; grid-column: 1; }
+  .left .bar { grid-row: 3; grid-column: 1; }
+  .left .sysbar, .left .limits { grid-row: 2; margin: 0; border: none; background: transparent; }
+  .left .limits { grid-column: 3; }
+  .tower { flex: auto; overflow: auto hidden; border: 0; background: none; padding: 0; scrollbar-color: #526887 #111c30; }
+  #floors { display: flex; width: max-content; align-items: end; gap: 10px; padding-bottom: 18px; }
+  .cluster { display: grid; gap: 5px; }
+  .deck { display: flex; gap: 5px; }
+  .cluster .zone { width: 0; min-width: 100%; height: 24px; border-radius: 6px; }
+  .cluster:has(.zone):not(:has(.story:not(.zhide))) { width: 185px; align-self: start; }
+  #floors .story:not(.zhide) { width: clamp(190px,15.5vw,245px); height: 124px; padding: 8px; align-content: start; border: 1px solid #324660; border-radius: 10px; }
+  #floors .story.cur { border-color: #5eead4; box-shadow: inset 0 3px #5eead4; }
+  #floors .story .info small { color: #bbcee2; font-size: 11px; }
+  .story .info .wins { flex-wrap: nowrap; overflow: hidden; height: 19px; margin-top: 3px; }
+  .floorDetail { position: absolute; inset: auto 8px 7px; gap: 4px; flex-wrap: wrap; }
+  .floorDetail .kinds { flex: 1 1 0; }
+  .floorDetail .milestone { width: 100%; }
+  .milestone i { flex: 1; }
+  .floorDetail .urgent { max-width: none; }
+  #floors .lobby { min-width: 134px; height: 124px; border-radius: 10px; overflow: auto; }
+  #floors .under-sign { width: 112px; align-self: center; }
+  #car { top: auto; bottom: 1px; left: 0; right: auto; color: #5eead4; border: 0; background: transparent; }
+  .edge.left { top: 0; left: 50%; transform: translateX(-50%); width: 58px; height: 18px; border-radius: 0 0 8px 8px; }
+  @media (max-width:860px) {
+    .app aside.left { display: grid; order: -1; grid-template-columns: 1fr 1fr; padding: 6px 8px; gap: 0; }
+    .left .player { grid-column: 1/-1; }
+    .left .sysbar, .left .limits { grid-row: 4; padding: 0 4px; }
+    .left .limits { grid-column: 2; }
+    .left .sysbar { grid-column: 1/-1; height: 32px; }
+    .left .limits { grid-column: 1/-1; grid-row: 5; height: 30px; }
+    .left .lim-line { height: 30px; }
+    .cluster .zone b { position: sticky; left: 6px; background: #13253a; }
+    .left .bar { grid-column: 1/-1; margin-top: 2px; }
+    .stage { order: 0; }
+    .stage.feed-open { height: max(600px,105vw); }
+    .tower { max-height: none; }
+  }
+  #prevFloors, #nextFloors { padding: 7px 10px; border-radius: 8px; color: #ccfbf1; background: #17344a; border: 1px solid #375370; }
+  .player .ph2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .deck .story { flex: none; }
+  .tower .zone b { position: sticky; left: 5px; }
+  @media (min-width:861px) and (max-width:1060px) { .left .player { gap: 3px; } }
+  #zones { display: flex; gap: 6px; align-items: center; max-height: 32px; overflow-y: auto; flex-wrap: wrap; margin-bottom: 5px; }
+  #zones .zone { min-height: 26px; padding: 3px 8px; border-radius: 5px; gap: 10px; }
+  #zones .lobby { margin-left: auto; flex-direction: row; padding: 2px 6px; border: 0; background: none; }
+  #zones .doors, #zones .street { display: none; }
+  .left .tower { max-height: 148px; overflow: hidden auto; overflow-anchor: none; }
+  #floors { display: grid; grid-template-columns: repeat(var(--cols, 1), minmax(0,1fr)); width: 100%; gap: 5px; padding: 0; align-items: stretch; }
+  #floors .story:not(.zhide) { width: auto; height: var(--card); min-width: 0; padding: 6px; border-radius: 7px; gap: 5px; border-left: 3px solid var(--g,#536681); }
+  #floors .story.pinned { position: sticky; z-index: 3; }
+  #floors .story.overdue { border-bottom: 2px solid #fb7185; }
+  #floors .story.cur { border-color: #5eead4; box-shadow: none; }
+  #floors .story.cur .nm { padding-right: 12px; }
+  #floors .story .info b { font-size: 12px; }
+  #floors .no { width: 26px; height: 18px; font-size: 10px; }
+  #floors .floorDetail { bottom: 4px; left: 5px; right: 5px; gap: 2px; font-size: 11px; line-height: 14px; }
+  #floors:not([data-density=full]) :is(.wins,.gitb,.info small) { display: none; }
+  #floors[data-density=small] .milestone { width: auto; gap: 3px; }
+  #floors[data-density=small] .milestone i { display: none; }
+  #floors[data-density=small] .urgent { max-width: 43%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #floors[data-density=small] .urgent + .kinds { display: none; }
+  #floors .story:not(:has(.floorDetail)) .info small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #car { top: 0; bottom: auto; z-index: 4; pointer-events: none; }
+  #floors .story.cur::after { content: "◆"; position: absolute; top: 4px; right: 4px; color: #5eead4; font-size: 10px; }
+  #car { opacity: 0; }
+  .tower:has(#car[style*="transition-duration"]) #car { opacity: 1; }
+  #floors[data-density=mini] .story:not(.zhide) { padding: 0 2px; gap: 2px; }
+  #floors[data-density=mini] :is(.info small,.floorDetail,.no) { display: none !important; }
+  #floors[data-density=mini] .pinned:not(.cur) { border-color: #fdba74; }
+  @media (min-width:861px) {
+    .app.left-closed aside.left { display: grid; padding: 4px 14px; }
+    .app.left-closed .left :is(.player,.sysbar,.limits,.bar,#zones,.story:not(.pinned)) { display: none; }
+  }
+  .left:not(:has(.tower.overflow)) :is(#prevFloors,#nextFloors) { display: none; }
+  @container (max-width:600px) {
+    .lab:not(.sel) .say, .lab:not(.sel) .pill:not([data-st=approval],[data-st=stalled]) { display: none !important; }
+    .lab:not(.sel) .tag { max-width: 112px; font-size: 10px; }
+    .lab.sel .say { max-width: 180px; }
+  }
+  @media (max-width: 600px) {
+    #zones .zone small, #zones .lobby small { display: none; }
+    #zones .zone { padding: 4px; gap: 3px; font-size: 11px; }
+    #zones { gap: 3px; max-height: 28px; }
+    #floors .story:not(.zhide) { padding: 4px 3px; gap: 3px; }
+    #floors .story .info b { font-size: 11px; }
+    #floors .story .no { width: 21px; }
+    #floors .floorDetail { font-size: 10px; }
+    .left .tower { max-height: 191px; }
+  }
+  /* ── 배치: 왼쪽 좁은 빌딩(엘리베이터) · 가운데 사무실 · 오른쪽 패널 ──
+     소식 목록은 오른쪽 아래 칸의 탭이고, 폭이 필요한 타임라인·요약·지도는 위쪽 띠의 버튼으로 사무실 위에 띄운다. */
+  .stage { --feedH: 0px; }
+  .stage.feed-open { --feedH: 48%; }
+  .stage:not(.feed-open) #feed { display: none; }
+  #feed .feed-body { padding-top: 10px; }
+  #feedClose { margin-left: auto; padding: 3px 9px; }
+  .overview .topr .seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 10px; background: #0d1727; border: 1px solid #2b405a; }
+  .overview .topr .seg button { background: transparent; min-height: 28px; border: 0; }
+  .overview .topr .seg button.on { background: var(--brand-dark); color: #04120d; }
+  /* 탭 일곱 개가 한 줄: 아이콘 위·이름 아래, 숫자는 아이콘 오른쪽 위에 얹는다 */
+  .rp .tabs { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+  .rp .tabs button { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 5px 1px 4px; font-size: 11px; white-space: nowrap; }
+  .rp .tabs button i { font-size: 13px; }
+  .rp .tabs button:nth-child(4) { margin-left: 3px; } .rp .tabs button:nth-child(3) { margin-right: 3px; }   /* 이 층 | 모든 층 */
+  .rp .tabs em { position: absolute; top: 0; left: calc(50% + 10px); }
+  .rp .tabs button { overflow: visible; }
+  .tabs em#newsN:not(:empty) { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--brand-dark); color: #04120d !important;
+    display: inline-grid; place-items: center; font-size: 10px; }
+  .pane[data-pane=news] { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 10px; gap: 6px; }
+  #newsFilter { margin: 0; gap: 4px; } #newsFilter .grp { gap: 3px; } #newsFilter button { padding: 2px 7px; font-size: 11.5px; }
+  #newsFilter #feedSearch { margin: 0; width: auto; flex: 1 1 110px; min-width: 0; }
+  .rp #feedList { flex: none; margin: 0; padding: 0; list-style: none; overflow: visible; }
+  .rp #feedList li { grid-template-columns: 18px minmax(0, 1fr) auto; gap: 1px 8px; padding: 5px 6px; }
+  .rp #feedList .who { grid-column: 2; grid-row: 1; } .rp #feedList .t { grid-column: 3; grid-row: 1; font-size: 11px; }
+  .rp #feedList .what { grid-column: 2 / -1; grid-row: 2; } .rp #feedList .who b { max-width: none; }
+  /* 층의 둘째 줄: 하는 일이 없으면 세션 수·마지막 활동으로 채운다(넉넉한 높이에서는 그 줄이 따로 있다) */
+  .floorDetail .brief { display: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .floorDetail .brief em { font-style: normal; color: #bef264; }
+  #floors:not([data-density=full]) .kinds:empty { display: none; }
+  #floors:not([data-density=full]) .kinds:empty + .brief { display: block; flex: 1 1 0; }
+  #floors:not([data-density=full]) .info small { display: none !important; }
+  @media (min-width: 861px) {
+    /* 세로 칸: 둘째 줄을 층 이름 아래에 맞춰 한 줄로(왼쪽 = 하는 일, 오른쪽 = 진척) */
+    #floors:not([data-density=full]) .floorDetail { position: static; flex: 0 0 100%; flex-wrap: nowrap; gap: 6px; padding-left: 31px; font-size: 11px; line-height: 14px; }
+    #floors:not([data-density=full]) .story:not(.zhide) { row-gap: 2px; padding: 5px 6px; align-content: center; }
+    #floors:not([data-density=full]) .milestone { width: auto; flex: none; margin-left: auto; }
+    #floors:not([data-density=full]) .milestone i { flex: none; width: 30px; }
+    #floors[data-density=small] .urgent + .kinds { display: block; }
+    #floors:not([data-density=full]) .urgent { flex: none; max-width: none; }
+    .app { grid-template-columns: var(--lw) minmax(0, 1fr) var(--rw); grid-template-rows: auto minmax(0, 1fr);
+      --lw: clamp(190px, 15vw, 236px); --rw: clamp(330px, 28vw, 460px); }
+    .app.left-closed { --lw: 0px; } .app.left-closed aside.left { display: none; }
+    .app.right-closed { --rw: 0px; }
+    aside.left { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; gap: 6px; padding: 8px 8px 0; border: 0;
+      border-right: 1px solid var(--border); overflow: hidden; }
+    .stage { grid-column: 2; grid-row: 2; } aside.right { grid-column: 3; grid-row: 2; }
+    .left .player { flex: none; gap: 5px; } .left .bar { flex: none; }
+    .left .player button { padding: 4px 9px; } .left .player select { padding: 3px 4px; }
+    #prevFloors, #nextFloors { display: none; }
+    .left .bldg { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    #zones { flex: none; max-height: none; margin: 0 0 4px; overflow: visible; }
+    #zones .lobby { margin: 0; padding: 0; width: 100%; justify-content: flex-start; }
+    .left .tower { flex: 1; min-height: 0; max-height: none; overflow: hidden auto; scrollbar-width: thin; }
+    #floors { align-content: start; gap: 4px; padding-bottom: 6px; }
+    #floors .story.pinned { position: relative; }
+    #floors .story.cur::after { content: none; } #floors .story.cur .nm { padding-right: 16px; }
+    #floors .zone { border-radius: 6px; margin-top: 2px; padding: 3px 6px; font-size: 11.5px; }
+    #floors .under-sign { width: auto; align-self: auto; margin-top: 4px; padding: 4px 4px 2px; border: 0; background: transparent; font-size: 11px; }
+    #car { opacity: 1; }
+    .left .sysbar, .left .limits { flex: none; margin: 0 -8px; border-top: 1px solid var(--border-2); background: rgba(9,17,33,.94); }
+    .left .sysbar { height: 34px; padding: 0 8px; gap: 6px; } .left .limits { height: 34px; }
+    .left .lim-line { padding: 0 8px; gap: 5px; font-size: 11.5px; } .left .lim-line .lim-lab { font-size: 12px; } .left .lim-line .lt { width: 18px; }
+    .edge.left { top: 50%; left: 0; transform: translateY(-50%); width: 18px; height: 58px; border-radius: 0 8px 8px 0; }
+  }
+  /* 낮은 화면(작은 노트북): 여백·머리글을 줄여 칸마다 더 많이 보이게 한다 */
+  @media (min-width: 861px) and (max-height: 860px) {
+    .overview { padding: 5px 14px; gap: 12px; }
+    .overview strong { font-size: 15px; }
+    .overview .topr :is(button,a,.live), .overview #attn .ac { min-height: 28px; }
+    .overview .topr .seg button { min-height: 24px; }
+    aside.right { padding: 8px 10px; }
+    .rp { gap: 6px; }
+    .tabs { padding: 2px; } .tabs button { padding: 4px; } .rp .tabs button { padding: 4px 1px 3px; }
+    .pane { gap: 6px; }
+    .pane[data-pane=people], .pane[data-pane=log], .pane[data-pane=legend], .pane[data-pane=left], .pane[data-pane=news] { padding: 8px 9px; border-radius: 10px; }
+    .pane-head { font-size: 12px; } .pane-head small { font-size: 11px; }
+    .card { padding: 9px 10px; border-radius: 10px; } .card h3 { margin-bottom: 5px; font-size: 12.5px; }
+    #people li { padding: 5px 6px; gap: 8px; }
+    .lf-proj { margin: 8px 0 2px; font-size: 12.5px; } .lf-s { padding: 5px 8px; gap: 2px; }
+  }
 </style>
 </head>
 <body>
 <div class="app">
+  <header class="overview">
+    <strong><i class="fa-solid fa-building"></i> Claude Office</strong>
+    <div class="ov" id="attn" aria-label="나를 기다리는 세션"></div>
+    <ol class="ov" id="attnList" hidden></ol>
+    <div class="ov topr"><span class="seg" id="wideBtns" role="group" aria-label="넓게 보기"><button data-v="tl" title="타임라인 (T)"><i class="fa-solid fa-chart-gantt"></i><span class="lbl"> 타임라인</span></button><button data-v="sum" title="요약"><i class="fa-solid fa-chart-column"></i><span class="lbl"> 요약</span></button><button data-v="map" title="지도"><i class="fa-solid fa-table-cells-large"></i><span class="lbl"> 지도</span></button></span><button id="alertBtn"></button><button id="keysBtn" title="단축키 (?)"><i class="fa-solid fa-keyboard"></i></button><button id="replayBtn" title="하루 다시보기 — 허브가 15초마다 남긴 기록으로 그 날 사무실을 빨리감기로"><i class="fa-solid fa-clock-rotate-left"></i><span class="lbl"> 다시보기</span></button><span class="live" id="live"><span id="liveText">연결 중</span></span><a href="/admin" title="캐릭터 관리"><i class="fa-solid fa-gear"></i><span class="lbl"> 캐릭터 관리</span></a></div>
+  </header>
   <aside class="left">
     <div class="player">
+      <button id="prevFloors" title="앞쪽 층 보기"><i class="fa-solid fa-chevron-up"></i></button>
+      <button id="nextFloors" title="뒤쪽 층 보기"><i class="fa-solid fa-chevron-down"></i></button>
       <button id="play" title="근무 중인 층을 아래층부터 돌아가며 보기"><i class="fa-solid fa-play"></i> 재생</button>
       <select id="rotate" title="층을 넘기는 간격"><option value="10">10초</option><option value="20">20초</option><option value="30">30초</option><option value="60">1분</option></select>
       <span class="ph2" id="playHint">근무 중인 층 순회</span>
     </div>
     <div class="bar"><i id="progress"></i></div>
     <div class="bldg">
-      <div class="roof"><span class="antenna"></span><span class="sign">CLAUDE OFFICE</span></div>
-      <div class="tower"><div id="floors"></div><div id="car"><i class="fa-solid fa-elevator"></i></div></div>
+
+      <div id="zones"></div><div class="tower"><div id="floors"></div><div id="car"><i class="fa-solid fa-elevator"></i></div></div>
     </div>
     <div class="sysbar" id="sysbar" hidden></div>
     <div class="limits" id="limits" hidden></div>
@@ -701,10 +1002,7 @@
     <div id="labels"></div>
     <div class="ov" id="floorBadge"></div>
     <div class="ov" id="ride"></div>
-    <div class="ov" id="attn" aria-label="나를 기다리는 세션"></div>
-    <ol class="ov" id="attnList" hidden></ol>
     <div class="ov" id="stale" role="status"><i class="fa-solid fa-plug-circle-xmark"></i><span id="staleText">연결 끊김</span></div>
-    <div class="ov topr"><button id="alertBtn"></button><button id="keysBtn" title="단축키 (?)"><i class="fa-solid fa-keyboard"></i></button><button id="replayBtn" title="하루 다시보기 — 허브가 15초마다 남긴 기록으로 그 날 사무실을 빨리감기로"><i class="fa-solid fa-clock-rotate-left"></i><span class="lbl"> 다시보기</span></button><span class="live" id="live"><span id="liveText">연결 중</span></span><a href="/admin" title="캐릭터 관리"><i class="fa-solid fa-gear"></i><span class="lbl"> 캐릭터 관리</span></a></div>
     <button class="edge left" id="toggleLeft" title="빌딩 패널 접기"><i class="fa-solid fa-chevron-left"></i></button>
     <button class="edge right" id="toggleRight" title="오른쪽 패널 접기"><i class="fa-solid fa-chevron-right"></i></button>
     <div class="ov zoom"><button id="zin" title="확대"><i class="fa-solid fa-plus"></i></button><button id="zout" title="축소"><i class="fa-solid fa-minus"></i></button><button id="zreset" title="원위치"><i class="fa-solid fa-rotate-left"></i></button></div>
@@ -716,28 +1014,24 @@
     <div class="ov" id="keys" hidden><div class="box"><h3><i class="fa-solid fa-keyboard"></i> 단축키<button class="x" title="닫기">Esc</button></h3><ol id="keysList"></ol></div></div>
     <div class="center-msg" id="empty">수집기에서 아직 소식이 없습니다.<br>메인 맥에서 수집기가 돌고 있는지 확인하세요.</div>
     <div class="center-msg" id="nogl">이 브라우저에서는 3D를 그릴 수 없습니다(WebGL 꺼짐).</div>
-    <!-- 최근 소식: 모든 층의 세션이 일을 마치거나 시작한 순간을 최신 순으로. 접으면 맨 위 한 줄만 -->
-    <section id="feed" aria-label="최근 소식">
-      <div class="feed-grip" id="feedGrip" title="위아래로 끌어 높이 조절(아주 낮추면 접힘)"></div>
-      <button class="feed-bar" id="feedToggle" aria-expanded="false">
-        <i class="fa-solid fa-chevron-up chev"></i><b>최근 소식</b>
-        <span class="counts" id="feedCounts"></span>
-        <span class="latest" id="feedLatest"></span>
-      </button>
+    <!-- 넓게 보기: 타임라인·요약·지도. 위쪽 띠의 버튼으로 사무실 위에 띄운다(소식 목록은 오른쪽 패널의 탭) -->
+    <section id="feed" aria-label="넓게 보기">
+      <div class="feed-grip" id="feedGrip" title="위아래로 끌어 높이 조절(아주 낮추면 닫힘)"></div>
       <div class="feed-body">
         <div class="feed-filter" id="feedFilter">
-          <span class="seg" id="feedView"><button data-v="news" class="on"><i class="fa-solid fa-list"></i> 소식</button><button data-v="tl"><i class="fa-solid fa-chart-gantt"></i> 타임라인</button><button data-v="sum"><i class="fa-solid fa-chart-column"></i> 요약</button></span>
-          <span class="grp news-only"><button data-f="all" class="on">전체</button><button data-f="done"><i class="fa-solid fa-circle-check"></i> 완료</button><button data-f="start"><i class="fa-solid fa-circle-play"></i> 시작</button><button data-f="approval"><i class="fa-solid fa-hand"></i> 승인</button><button data-f="life"><i class="fa-solid fa-power-off"></i> 새 세션·종료</button></span>
-          <input class="news-only" id="feedSearch" type="search" placeholder="검색: 세션·프로젝트·말" aria-label="소식 검색">
+          <span class="seg" id="feedView"><button data-v="tl"><i class="fa-solid fa-chart-gantt"></i> 타임라인</button><button data-v="sum"><i class="fa-solid fa-chart-column"></i> 요약</button><button data-v="map"><i class="fa-solid fa-table-cells-large"></i> 지도</button></span>
           <span class="grp tl-only" id="tlScope"><button data-s="floor" class="on">이 층</button><button data-s="busy">모든 층 · 최근 활동</button>
             <select id="tlWin" title="보이는 시간"><option value="600">10분</option><option value="1800">30분</option></select></span>
           <span class="tl-legend tl-only" id="tlLegend"></span>
           <span class="grp sum-only" id="sumScope"><button data-s="today" class="on">오늘</button><button data-s="week">7일</button></span>
           <span class="sum-only sum-note">허브가 세션을 본 때부터 셉니다</span>
+          <span class="grp map-only" id="mapMode"><button data-m="group" class="on">묶음별</button><button data-m="work">작업 종류별</button></span>
+          <span class="map-only" id="mapAi"></span>
+          <button class="x" id="feedClose" title="닫기"><i class="fa-solid fa-xmark"></i></button>
         </div>
-        <ol id="feedList" class="news-only"></ol>
         <div id="timeline" class="tl-only"></div>
         <div id="summary" class="sum-only"></div>
+        <div id="atlasMap" class="map-only"></div>
       </div>
     </section>
   </main>
@@ -752,12 +1046,16 @@
     <p class="lm-f">세션 프로세스와 그 자식(MCP 서버·셸 등)이 쓰는 메모리 합입니다. 한 시간 넘게 쉰 세션은 그 터미널에서 /exit 로 닫으면 메모리를 돌려받고, 나중에 claude --resume 으로 이어서 열 수 있습니다.</p></div></div>
 
   <aside class="right">
-   <!-- 위: 지금 보는 층(사람들·세션·로그). 아래: 층과 상관없는 공통(남은 일·안내). 가운데 손잡이로 높이를 바꾸거나 아래를 접는다 -->
-   <div class="rp top">
-    <nav class="tabs" role="tablist" aria-label="이 층">
+   <!-- 탭 한 줄: 지금 보는 층(사람들·세션·로그) + 모든 층 공통(남은 일·일정·소식·안내). 고른 탭 하나가 패널 높이를 다 쓴다 -->
+   <div class="rp">
+    <nav class="tabs" role="tablist" aria-label="오른쪽 패널">
       <button role="tab" data-tab="people"><i class="fa-solid fa-users"></i>사람들<em id="tabPeopleN"></em></button>
       <button role="tab" data-tab="session"><i class="fa-solid fa-id-card"></i>세션<em id="tabSessionDot"></em></button>
       <button role="tab" data-tab="log"><i class="fa-solid fa-list"></i>로그</button>
+      <button role="tab" data-tab="left" title="남은 일 — 모든 세션의 할 일·나를 기다리는 것 (L)"><i class="fa-solid fa-list-check"></i>남은 일<em id="leftN"></em></button>
+      <button role="tab" data-tab="plan" title="일정 — 프로젝트마다 진척률·다음 마일스톤·기한"><i class="fa-solid fa-calendar-check"></i>일정<em id="planN"></em></button>
+      <button role="tab" data-tab="news" title="소식 — 모든 층의 세션이 일을 마치거나 시작한 순간 (F)"><i class="fa-solid fa-bell"></i>소식<em id="newsN"></em></button>
+      <button role="tab" data-tab="legend"><i class="fa-solid fa-circle-info"></i>안내</button>
     </nav>
 
     <section class="pane" data-pane="people" role="tabpanel">
@@ -781,16 +1079,18 @@
       <ol id="log"></ol>
     </section>
 
-   </div>
-   <div class="rp-grip" id="rpGrip" role="separator" aria-orientation="horizontal" title="위아래로 끌어 높이 조절 · 두 번 누르면 아래 칸 접기·펴기"></div>
-   <div class="rp bottom">
-    <nav class="tabs two" role="tablist" aria-label="모든 층">
-      <button role="tab" data-tab="left" title="남은 일 — 모든 세션의 할 일·나를 기다리는 것 (L)"><i class="fa-solid fa-list-check"></i>남은 일<em id="leftN"></em></button>
-      <button role="tab" data-tab="legend"><i class="fa-solid fa-circle-info"></i>안내</button>
-    </nav>
     <section class="pane" data-pane="left" role="tabpanel">
       <p class="mem-sum" id="leftSum"></p>
       <div id="leftList"></div>
+    </section>
+    <section class="pane" data-pane="plan" role="tabpanel">
+      <p class="mem-sum" id="planSum"></p>
+      <div id="planList"></div>
+    </section>
+    <section class="pane" data-pane="news" role="tabpanel">
+      <div class="feed-filter" id="newsFilter"><span class="grp"><button data-f="all" class="on">전체</button><button data-f="done"><i class="fa-solid fa-circle-check"></i> 완료</button><button data-f="start"><i class="fa-solid fa-circle-play"></i> 시작</button><button data-f="approval"><i class="fa-solid fa-hand"></i> 승인</button><button data-f="life"><i class="fa-solid fa-power-off"></i> 새 세션·종료</button></span>
+        <input id="feedSearch" type="search" placeholder="검색: 세션·프로젝트·말" aria-label="소식 검색"></div>
+      <ol id="feedList"></ol>
     </section>
     <section class="pane" data-pane="legend" role="tabpanel">
       <div id="ruleBox"></div>

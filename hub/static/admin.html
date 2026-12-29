@@ -101,6 +101,14 @@
   .dev-list .d { display: flex; gap: 10px; align-items: center; font-size: 13px; background: var(--bg-2); border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; }
   .dev-list .d b { color: var(--text-hi); } .dev-list .d small { color: var(--text-dim); } .dev-list .d .sp { flex: 1; }
   .warn-box { margin-top: 8px; padding: 8px 12px; border-radius: 8px; background: rgba(251,191,36,.08); border: 1px solid rgba(251,191,36,.3); font-size: 12.5px; }
+  .at-top { margin-bottom: 10px; } .at-note { color: var(--text-dim2); font-size: 12px; } .at-note .err { color: var(--bad); }
+  .at-groups { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .at-g, .at-add { display: inline-flex; gap: 4px; align-items: center; padding: 3px 6px; border-radius: 8px; border: 1px solid var(--border); }
+  .at-g { border-color: color-mix(in srgb, var(--c) 55%, transparent); } .at-g > i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+  .at-g input, .at-add input { width: 120px; font-size: 13px; padding: 3px 6px; } .at-g button { padding: 3px 7px; font-size: 11px; }
+  .at-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 6px 16px; }
+  .at-list li { display: grid; grid-template-columns: minmax(0, 1fr) 130px 56px; gap: 8px; align-items: center; font-size: 13px; }
+  .at-list b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .at-list small { color: var(--text-dim2); font-size: 11px; white-space: nowrap; }
   .tg-opts { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; margin-top: 12px; font-size: 13px; }
 </style>
 </head>
@@ -169,6 +177,7 @@
       <label class="row"><input type="checkbox" data-tgn="done"> 작업 완료</label>
       <label class="row"><input type="checkbox" data-tgn="stalled"> 막힘</label>
       <label class="row" title="이보다 짧게 끝난 턴은 완료 알림을 보내지 않습니다">완료 알림 기준 <input type="number" id="tgDoneSec" min="0" max="21600" step="10" style="width:76px"> 초</label>
+      <label class="row" title="완료·막힘 알림을 바로 보내지 않고 모아 두었다가 이 주기마다 요약 한 건으로 보냅니다. 승인 대기는 늘 바로 보냅니다">알림 모으기 <select id="tgDigestMin"><option value="0">바로 보내기</option><option value="15">15분마다 요약</option><option value="30">30분마다 요약</option><option value="60">1시간마다 요약</option><option value="120">2시간마다 요약</option><option value="240">4시간마다 요약</option></select></label>
       <label class="row">내용 <select id="tgDetail"><option value="basic">층·세션 제목·도구</option><option value="minimal">무슨 일·어느 층만</option></select></label>
       <label class="row" title="붙인 세션의 턴이 끝날 때마다 마지막 답을 텔레그램으로 보냅니다(그 세션만, 텔레그램 서버를 거칩니다)"><input type="checkbox" id="tgReplies"> 붙인 세션의 답 받기</label>
       <label class="row">답 모양 <select id="tgReplyStyle"><option value="line">한 줄(전체는 /more)</option><option value="full">전체</option></select></label>
@@ -192,6 +201,12 @@
       <button id="devPair"><i class="fa-solid fa-qrcode"></i> QR 만들기</button>
     </div>
     <div id="devBody"></div>
+  </section>
+
+  <section class="card" id="atlasCard">
+    <h2><i class="fa-solid fa-layer-group"></i> 분류(층 묶음)</h2>
+    <p class="help">층(프로젝트)을 묶음으로 나누면 빌딩의 층이 묶음별 구역으로 모이고, 지도와 요약에서 묶음별로 볼 수 있습니다. 묶음은 7개까지이고 순서대로 색이 정해집니다. 「AI로 정리」는 허브 컴퓨터의 Claude CLI 로 초안을 만들며, 여기서 직접 고친 배정은 덮어쓰지 않습니다.</p>
+    <div id="atlasBody"></div>
   </section>
 
   <section class="card grid2">
@@ -352,6 +367,9 @@ function renderRules() {
   const tg = cfg.telegram || {};
   document.querySelectorAll("[data-tgn]").forEach(x => { x.checked = (tg.notify || ["approval", "done"]).includes(x.dataset.tgn); });
   $("tgDoneSec").value = tg.doneSec ?? 60;
+  const dg = $("tgDigestMin"), dv = String(tg.digestMin || 0);   // 목록에 없는 값(직접 넣은 설정)도 그대로 보인다
+  if (![...dg.options].some(o => o.value === dv)) dg.add(new Option(t("{n}분마다 요약", { n: dv }), dv));
+  dg.value = dv;
   $("tgDetail").value = tg.detail || "basic";
   $("tgReplies").checked = tg.replies !== false;
   $("tgReplyStyle").value = tg.replyStyle || "line";
@@ -410,6 +428,67 @@ document.addEventListener("click", async e => {
   if (b.dataset.tg === "unlink") { if (confirm(t("이 텔레그램 연결을 끊을까요?"))) await tgCall("DELETE", `/api/telegram/links/${encodeURIComponent(id)}`); }
   else await tgCall("POST", "/api/telegram/bind", { link: id });
 });
+// ---- 분류: 묶음 이름(순서 = 색)과 프로젝트 배정. 바꾸면 바로 저장한다 ----
+const ATLAS_COLORS = ["#38bdf8", "#a78bfa", "#34d399", "#f59e0b", "#f472b6", "#60a5fa", "#facc15"];
+let atlas = null, atlasTimer = 0;
+async function loadAtlas() {
+  const r = await tgCall("GET", "/api/atlas");
+  if (r) { atlas = r; renderAtlas(); }
+  clearTimeout(atlasTimer);
+  if (atlas && atlas.ai && atlas.ai.running) atlasTimer = setTimeout(loadAtlas, 2000);   // 정리하는 동안은 진행을 다시 본다
+}
+function renderAtlas() {
+  const a = atlas, ai = a.ai || {};
+  const chips = a.groups.map((g, i) => `<span class="at-g" style="--c:${ATLAS_COLORS[i % ATLAS_COLORS.length]}"><i></i><input data-atg="${i}" value="${esc(g)}" maxlength="24" aria-label="${esc(t("묶음 이름"))}">
+    <button data-atup="${i}" title="${esc(t("앞으로"))}"${i ? "" : " disabled"}><i class="fa-solid fa-arrow-left"></i></button><button data-atdel="${i}" title="${esc(t("묶음 지우기"))}"><i class="fa-solid fa-xmark"></i></button></span>`).join("");
+  const rows = a.known.map(p => {
+    const cur = (a.projects[p] || {}).g || "", by = (a.projects[p] || {}).by;
+    return `<li><b title="${esc(p)}">${esc(p)}</b><select data-atp="${esc(p)}"><option value="">${t("(미분류)")}</option>${a.groups.map(g => `<option${g === cur ? " selected" : ""}>${esc(g)}</option>`).join("")}</select>
+      <small>${by === "ai" ? t("AI 초안") : by === "user" ? t("직접 지정") : ""}</small></li>`;
+  }).join("");
+  const note = ai.running ? t("정리하는 중 {d}/{n}", { d: ai.done || 0, n: ai.total || 0 }) : ai.error ? `<span class="err">${esc(t(ai.error))}</span>`
+    : !ai.ready ? t("허브 컴퓨터에서 Claude CLI 를 찾지 못했습니다. 묶음은 여기서 직접 정할 수 있습니다") : ai.at ? t("마지막 정리 {x}", { x: new Date(ai.at * 1000).toLocaleString() }) : "";
+  $("atlasBody").innerHTML = `<div class="row at-top">
+      <button id="atlasAi"${ai.running || !ai.ready ? " disabled" : ""}><i class="fa-solid fa-wand-magic-sparkles"></i> ${t("AI로 정리")}</button><small class="at-note">${note}</small></div>
+    <div class="at-groups">${chips}${a.groups.length < a.max ? `<span class="at-add"><input id="atlasNew" maxlength="24" placeholder="${esc(t("새 묶음 이름"))}"><button id="atlasAdd"><i class="fa-solid fa-plus"></i> ${t("묶음 추가")}</button></span>` : ""}</div>
+    ${a.known.length ? `<ul class="at-list">${rows}</ul>` : `<p class="help">${t("아직 본 프로젝트가 없습니다.")}</p>`}`;
+}
+async function saveAtlas(groups, projects) {
+  const r = await tgCall("PUT", "/api/atlas", { groups, projects });
+  if (r) { atlas = r; say(t("저장했습니다"), "ok"); }
+  renderAtlas();
+}
+const atlasMap = () => Object.fromEntries(Object.entries(atlas.projects).map(([p, v]) => [p, v.g]));
+$("atlasBody").addEventListener("click", async e => {
+  if (!atlas) return;
+  const b = e.target.closest("button"); if (!b) return;
+  const gs = [...atlas.groups], pm = atlasMap();
+  if (b.id === "atlasAi") {
+    if (!confirm(t("프로젝트 이름과 세션 제목·할 일 제목이 Anthropic 으로 전송되고, 허브 컴퓨터에 로그인된 Claude 구독 사용량이 조금 듭니다. 정리할까요?"))) return;
+    if (await tgCall("POST", "/api/atlas/ai")) loadAtlas();
+  } else if (b.id === "atlasAdd") {
+    const v = $("atlasNew").value.trim();
+    if (v && !gs.includes(v)) saveAtlas([...gs, v], pm);
+  } else if (b.dataset.atup) {
+    const i = +b.dataset.atup; [gs[i - 1], gs[i]] = [gs[i], gs[i - 1]]; saveAtlas(gs, pm);
+  } else if (b.dataset.atdel) {
+    const g = gs[+b.dataset.atdel];
+    if (confirm(t("묶음 「{g}」을 지울까요? 그 안의 프로젝트는 미분류가 됩니다.", { g }))) saveAtlas(gs.filter(x => x !== g), pm);
+  }
+});
+$("atlasBody").addEventListener("change", e => {
+  if (!atlas) return;
+  const el = e.target, gs = [...atlas.groups], pm = atlasMap();
+  if (el.dataset.atp) { pm[el.dataset.atp] = el.value; saveAtlas(gs, pm); }
+  else if (el.dataset.atg) {   // 이름 바꾸기: 그 묶음의 프로젝트도 새 이름으로 옮긴다
+    const old = gs[+el.dataset.atg], v = el.value.trim();
+    if (!v || v === old || gs.includes(v)) { renderAtlas(); return; }
+    gs[+el.dataset.atg] = v;
+    for (const p in pm) if (pm[p] === old) pm[p] = v;
+    saveAtlas(gs, pm);
+  }
+});
+$("atlasBody").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "atlasNew") $("atlasAdd").click(); });
 // ---- 휴대폰 연결(같은 와이파이): 일회용 코드 → 와이파이 주소의 /pair#c=코드 QR → 기기 목록 ----
 let devCode = null;
 async function loadDevices() {
@@ -560,6 +639,7 @@ document.addEventListener("input", e => {
     const tg = cfg.telegram = { notify: ["approval", "done"], doneSec: 60, detail: "basic", replies: true, replyStyle: "line", approvals: false, quietFrom: "", quietTo: "", quietKeep: ["approval"], ...(cfg.telegram || {}) };
     if (t.dataset.tgn) tg.notify = [...document.querySelectorAll("[data-tgn]")].filter(i => i.checked).map(i => i.dataset.tgn);
     else if (t.id === "tgDoneSec") tg.doneSec = Math.max(0, Math.min(21600, Math.round(+val || 0)));
+    else if (t.id === "tgDigestMin") tg.digestMin = Math.max(0, Math.min(1440, Math.round(+val || 0)));
     else if (t.id === "tgDetail") tg.detail = val;
     else if (t.id === "tgReplies") tg.replies = val;
     else if (t.id === "tgReplyStyle") tg.replyStyle = val;
@@ -710,7 +790,7 @@ function pick() {
     const [c, s] = await Promise.all([api("GET", "/api/config"), api("GET", "/api/state"), loadAssets()]);
     cfg = c; saved = JSON.stringify(cfg); agents = s.agents; tgState = s.telegram || { enabled: false };
     if (I18N.sync(cfg.language)) return;   // 허브 설정 언어가 이 브라우저가 기억한 것과 다르면 새로 고침
-    renderAll(); renderTelegram(); loadDevices();
+    renderAll(); renderTelegram(); loadDevices(); loadAtlas();
   } catch (err) { say(t("불러오지 못함: ") + t(err.message), "err"); return; }
   // 세션 목록만 실시간으로 받는다(편집 중인 설정은 덮어쓰지 않는다)
   const es = new EventSource("/api/stream");

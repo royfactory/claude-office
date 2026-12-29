@@ -411,3 +411,89 @@ def test_todo_lists_waiting_sessions_first_and_use_number_attaches(tgh):
     ingest(c, agent("ok"))
     handle(mod, c, msg("/todo", mid=4))
     assert "남은 일이 없습니다" in fake.sent()[-1]
+
+
+# ---------- 알림 모으기(주기 요약) ----------
+
+def turn(mod, c, sid, sec, host="mac", **kw):
+    """세션이 sec 초 일하고 끝난다."""
+    ingest(c, agent(sid, kind="working", **kw), host=host)
+    mod.tg.prev[f"{host}/{sid}"]["activeSince"] -= sec
+    ingest(c, agent(sid, **kw), host=host)
+
+
+def test_digest_holds_done_and_sends_one_summary(tgh):
+    mod, c, fake = tgh
+    lk = link(mod, c)
+    mod.hub.config["telegram"].update(doneSec=0, digestMin=30, notify=["approval", "done", "stalled"])
+    ingest(c, agent("s1"), agent("s2", project="blog", title="글 발행"))
+    n0 = len(fake.sent())
+    for sec in (120, 180):
+        ingest(c, agent("s1", kind="working"), agent("s2", project="blog", title="글 발행"))
+        mod.tg.prev["mac/s1"]["activeSince"] -= sec
+        ingest(c, agent("s1"), agent("s2", project="blog", title="글 발행"))
+    ingest(c, agent("s1"), agent("s2", project="blog", title="글 발행", kind="working"))
+    mod.tg.prev["mac/s2"]["activeSince"] -= 600
+    ingest(c, agent("s1"), agent("s2", project="blog", title="글 발행"))
+    assert len(fake.sent()) == n0 and len(mod.tg.digest[lk["id"]]) == 3          # 아직 주기 안: 아무것도 안 보냄
+    ingest(c, agent("s1", kind="approval", tool="Bash"), agent("s2", project="blog", title="글 발행"))
+    assert fake.sent()[-1].startswith("✋") and len(fake.sent()) == n0 + 1       # 승인 대기는 바로
+    mod.tg.tick(time.time() + 29 * 60)
+    assert len(fake.sent()) == n0 + 1
+    mod.tg.tick(time.time() + 31 * 60)
+    assert fake.sent()[-1] == "📋 최근 30분 요약 · 완료 3건\n✅ blog · 글 발행 · 10분\n✅ proj · 제목 · 2회 · 5분"
+    assert mod.tg.digest == {} and len(fake.sent()) == n0 + 2
+    mod.tg.tick(time.time() + 99 * 60)
+    assert len(fake.sent()) == n0 + 2                                              # 쌓인 게 없으면 조용
+
+
+def test_digest_drops_resolved_stall_and_single_session_takes_replies(tgh):
+    mod, c, fake = tgh
+    link(mod, c)
+    mod.hub.config["telegram"].update(doneSec=0, digestMin=15, notify=["done", "stalled"], detail="minimal")
+    ingest(c, agent("s1", kind="thinking"), agent("s2", kind="thinking"))
+    ingest(c, agent("s1", kind="thinking", stalled=True), agent("s2", kind="thinking", stalled=True))
+    ingest(c, agent("s1", kind="thinking"), agent("s2", kind="thinking", stalled=True))     # s1 은 풀렸다
+    n = len(fake.sent())
+    mod.tg.tick(time.time() + 16 * 60)
+    assert fake.sent()[n:] == ["📋 최근 15분 요약 · 막힘 1건\n⏳ proj"]
+    tmid = fake.last("sendMessage") and fake.n
+    handle(mod, c, msg("어디서 막혔어?", reply_to=tmid, mid=9))                     # 세션이 하나뿐인 요약에는 답장할 수 있다
+    assert mod.hub.outbox[-1]["session"] == "s2"
+
+
+def test_digest_waits_for_quiet_hours_to_end_and_flushes_when_turned_off(tgh):
+    mod, c, fake = tgh
+    lk = link(mod, c)
+    hm = lambda d: time.strftime("%H:%M", time.localtime(time.time() + d))   # noqa: E731
+    mod.hub.config["telegram"].update(doneSec=0, digestMin=15, quietFrom=hm(-600), quietTo=hm(3600), quietKeep=["approval"])
+    ingest(c, agent("s1"))
+    turn(mod, c, "s1", 90)
+    n = len(fake.sent())
+    mod.tg.tick(time.time() + 20 * 60)                                  # 주기는 찼지만 방해 금지 시간
+    assert len(fake.sent()) == n and mod.tg.digest[lk["id"]]
+    mod.tg.tick(time.time() + 3 * 3600)                                 # 방해 금지가 끝난 뒤
+    assert fake.sent()[-1].startswith("📋 최근 3시간") and "✅ proj · 제목 · 1분" in fake.sent()[-1]
+    mod.hub.config["telegram"].update(quietFrom="", quietTo="")
+    turn(mod, c, "s1", 90)
+    n = len(fake.sent())
+    mod.hub.config["telegram"]["digestMin"] = 0                          # 모으기를 끄면 남은 것을 바로 보낸다
+    mod.tg.tick()
+    assert len(fake.sent()) == n + 1 and fake.sent()[-1].startswith("📋")
+
+
+def test_digest_config_validation_and_muted_link_gets_nothing(tgh):
+    mod, c, fake = tgh
+    lk = link(mod, c)
+    cfg = c.get("/api/config").json()
+    assert cfg["telegram"]["digestMin"] == 0
+    cfg["telegram"]["digestMin"] = 5000
+    assert c.put("/api/config", json=cfg, headers=AUTH).status_code == 422
+    cfg["telegram"].update(digestMin=60, doneSec=0)
+    assert c.put("/api/config", json=cfg, headers=AUTH).status_code == 200
+    ingest(c, agent("s1"))
+    turn(mod, c, "s1", 90)
+    handle(mod, c, msg("/mute", mid=7))
+    n = len(fake.sent())
+    mod.tg.tick(time.time() + 2 * 3600)
+    assert len(fake.sent()) == n and lk["id"] not in mod.tg.digest

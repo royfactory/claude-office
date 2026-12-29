@@ -631,3 +631,32 @@ def test_install_cli_rule_uses_settings_folder(inst, tmp_path):
     assert inst.main(["--settings", str(sp), "--rule", "--todo-tools", "--apply", "--python", "py"]) == 0
     assert "TaskUpdate" in (tmp_path / "home" / "CLAUDE.md").read_text(encoding="utf-8")
     assert json.loads(sp.read_text())["env"]["CLAUDE_CODE_ENABLE_TODO_TOOLS"] == "1"
+
+
+# ---------- 일정·진척 스킬(--progress) ----------
+
+def test_install_progress_skill_dry_run_then_apply(inst, settings, capsys):
+    dst = settings.parent / "skills" / "progress" / "SKILL.md"
+    assert inst.main(["--settings", str(settings), "--progress"]) == 0
+    assert not dst.exists() and "일정·진척 스킬을 넣는다" in capsys.readouterr().out
+    assert inst.main(["--settings", str(settings), "--progress", "--apply"]) == 0
+    assert dst.read_text(encoding="utf-8") == open(inst.SKILL_SRC, encoding="utf-8").read()
+    assert "name: progress" in dst.read_text(encoding="utf-8") and inst.skill_state(str(dst)) == "same"
+    assert ours(json.loads(settings.read_text(encoding="utf-8")))   # 훅도 함께 들어간다
+
+
+def test_install_progress_skill_updates_ours_but_keeps_foreign(inst, settings, capsys):
+    dst = settings.parent / "skills" / "progress" / "SKILL.md"
+    dst.parent.mkdir(parents=True)
+    dst.write_text("예전 claude-office 스킬", encoding="utf-8")
+    assert inst.main(["--settings", str(settings), "--progress", "--apply"]) == 0
+    assert inst.skill_state(str(dst)) == "same"
+    dst.write_text("남이 만든 progress 스킬", encoding="utf-8")
+    assert inst.main(["--settings", str(settings), "--progress", "--apply"]) == 0
+    assert dst.read_text(encoding="utf-8") == "남이 만든 progress 스킬" and "그대로 두었다" in capsys.readouterr().out
+
+
+def test_install_remove_keeps_progress_skill(inst, settings):
+    inst.main(["--settings", str(settings), "--progress", "--apply"])
+    assert inst.main(["--settings", str(settings), "--remove"]) == 0
+    assert (settings.parent / "skills" / "progress" / "SKILL.md").exists()

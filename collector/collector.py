@@ -1471,6 +1471,15 @@ def rule_in(root):
     return "TaskCreate" in text or "TodoWrite" in text
 
 
+def skill_in(root):
+    """그 설정 폴더에 claude-office 의 일정·진척 스킬이 있는지(skills/progress/SKILL.md)."""
+    try:
+        with open(os.path.join(root, "skills", "progress", "SKILL.md"), encoding="utf-8-sig") as f:
+            return "claude-office" in f.read(4096)
+    except (OSError, ValueError):
+        return False
+
+
 def checklist_rule_installed():
     """모든 설정 폴더에 규칙이 있으면 True(폴더 하나라도 빠지면 그 폴더의 세션은 목록을 잘 안 만든다)."""
     if time.time() - _rule_cache["at"] < 60:
@@ -1491,14 +1500,17 @@ def setup_status():
     if _setup_cache["val"] is not None and time.time() - _setup_cache["at"] < 60:
         return {**_setup_cache["val"], "gitDenied": len(_git_denied)}
     roots = claude_roots()
-    hooks = approve = status = todo = rules = 0
+    hooks = approve = status = todo = rules = skills = 0
     home = os.path.expanduser("~")
     detail = []
     for root in roots:
         # 화면에 그 폴더용 명령을 보이려고 홈 아래 경로는 '~/…' 로(사용자 이름 없이), 홈 밖은 경로 그대로 보낸다
         label = "~" + root[len(home):].replace("\\", "/") if root.startswith(home) else root.replace("\\", "/")
-        row = {"label": label[:160], "hooks": False, "approveHook": False, "statusline": False, "todoTools": False, "rule": rule_in(root)}
+        row = {"label": label[:160], "hooks": False, "approveHook": False, "statusline": False, "todoTools": False, "rule": rule_in(root),
+               # 일정·진척 스킬(/progress)을 넣었는지. 다른 사람이 만든 같은 이름의 스킬은 치지 않는다
+               "progressSkill": skill_in(root)}
         rules += row["rule"]
+        skills += row["progressSkill"]
         detail.append(row)
         try:
             with open(os.path.join(root, "settings.json"), encoding="utf-8-sig") as f:
@@ -1533,7 +1545,7 @@ def setup_status():
         exe = alt if os.path.exists(alt) else exe
     py = ("~" + exe[len(home):]) if exe.startswith(home) else exe
     val = {"repo": repo[:200], "python": py.replace("\\", "/")[:200], "os": "windows" if WINDOWS else ("mac" if sys.platform == "darwin" else "linux"),
-           "roots": len(roots), "hooks": hooks, "approveHook": approve, "statusline": status, "todoTools": todo, "rules": rules, "rootsDetail": detail[:20],
+           "roots": len(roots), "hooks": hooks, "approveHook": approve, "statusline": status, "todoTools": todo, "rules": rules, "progressSkill": skills, "rootsDetail": detail[:20],
            "messagesEnv": MESSAGES, "approveEnv": APPROVE}
     # 맥의 명령줄 도구 파이썬은 실제로 …/Python3.framework/…/Resources/Python.app 이 권한을 받는다(전체 디스크 접근 권한에 더할 것)
     app = os.path.join(sys.base_prefix, "Resources", "Python.app") if sys.platform == "darwin" else ""
@@ -1541,6 +1553,68 @@ def setup_status():
         val["pythonApp"] = app[:200]
     _setup_cache.update(at=time.time(), val=val)
     return {**val, "gitDenied": len(_git_denied)}
+
+
+# ---------- 일정·진척 ----------
+# 프로젝트마다 Claude 의 progress 스킬(hooks/skills/progress)이 ~/.claude-office/progress/<프로젝트>.json 에 마일스톤·기한을 적는다.
+# 홈 아래에 두는 까닭: launchd 로 뜬 수집기는 데스크톱·문서 폴더 안을 못 읽을 수 있고, 세션이 없는 프로젝트도 보여야 해서.
+# 파일이 바뀔 때만 다시 읽는다. 쓰는 중이라 깨진 파일은 앞 값을 그대로 쓴다.
+PROGRESS_DIR = os.environ.get("CLAUDE_OFFICE_PROGRESS") or os.path.join(os.path.expanduser("~"), ".claude-office", "progress")
+PROGRESS_MAX = 50          # 프로젝트 수
+PROGRESS_MILESTONES = 20   # 프로젝트마다 마일스톤 수
+PROGRESS_BYTES = 64 * 1024
+_progress_cache = {}       # 경로 → (바뀐 시각, 상세 수준, 줄 또는 None)
+_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _progress_read(path, stem, mtime, detail):
+    """파일 하나 → 화면에 보낼 줄. 형식이 아니면 None. detail 이 none 이면 글자는 빼고 수·날짜만 보낸다."""
+    try:
+        with open(path, "rb") as f:
+            raw = json.loads(f.read(PROGRESS_BYTES).decode("utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict) or not isinstance(raw.get("milestones"), list):
+        return None
+    text = lambda v, n: short(v, n) if isinstance(v, str) and detail != "none" else ""   # noqa: E731
+    date = lambda v: v if isinstance(v, str) and _DATE.match(v) else ""                   # noqa: E731
+    ms = []
+    for m in raw["milestones"][:PROGRESS_MILESTONES]:
+        if isinstance(m, dict) and isinstance(m.get("t"), str) and m["t"].strip():
+            st = m.get("st") if m.get("st") in ("completed", "in_progress", "pending") else "pending"
+            ms.append({"t": short(m["t"], 80) if detail != "none" else "마일스톤", "due": date(m.get("due")), "st": st})
+    if not ms:
+        return None
+    name = raw.get("project") if isinstance(raw.get("project"), str) and raw["project"].strip() else stem
+    return {"project": name.strip()[:80], "goal": text(raw.get("goal"), 80), "due": date(raw.get("due")),
+            "next": text(raw.get("next"), 120), "risk": text(raw.get("risk"), 120), "ts": int(mtime), "ms": ms}
+
+
+def progress_rows(detail="basic"):
+    """이 컴퓨터의 일정 파일 전부(프로젝트 이름 순)."""
+    try:
+        names = sorted(n for n in os.listdir(PROGRESS_DIR) if n.endswith(".json"))[:PROGRESS_MAX]
+    except OSError:
+        names = []
+    rows, live = [], set()
+    for n in names:
+        path = os.path.join(PROGRESS_DIR, n)
+        try:
+            mt = os.path.getmtime(path)
+        except OSError:
+            continue
+        live.add(path)
+        hit = _progress_cache.get(path)
+        if not hit or hit[0] != mt or hit[1] != detail:
+            row = _progress_read(path, n[:-5], mt, detail)
+            if row is None and hit and hit[1] == detail:
+                row = hit[2]
+            hit = _progress_cache[path] = (mt, detail, row)
+        if hit[2]:
+            rows.append(hit[2])
+    for path in [x for x in _progress_cache if x not in live]:
+        del _progress_cache[path]
+    return rows
 
 
 def machine_id():
@@ -1844,7 +1918,7 @@ def run(args, col, after_first=None):
             if time.time() - pruned_at > 3600:   # 한 시간에 한 번, 끝난 세션이 남긴 훅·상태 표시줄 파일을 치운다
                 pruned_at = time.time()
                 prune_old_files({a["id"] for a in agents})
-            meta = {"checklistRule": checklist_rule_installed(), "setup": setup_status()}
+            meta = {"checklistRule": checklist_rule_installed(), "setup": setup_status(), "progress": progress_rows(col.detail)}
             if sys_val := system_stats():
                 meta["sys"] = sys_val
             sent = sender.send(agents, meta)

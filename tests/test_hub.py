@@ -389,6 +389,11 @@ def test_pages_and_code_ask_for_fresh_copy(hub):
     _, c = hub
     for u in ("/", "/admin", "/static/office3d.js", "/static/i18n.js"):
         assert c.get(u).headers["cache-control"] == "no-cache", u
+    # 다른 판을 가진 브라우저(ETag 다름)는 날짜가 더 늦어도 새 파일을 받는다. 같은 판이면 304
+    r = c.get("/static/office3d.js")
+    late = {"If-Modified-Since": "Fri, 01 Jan 2100 00:00:00 GMT"}
+    assert c.get("/static/office3d.js", headers={"If-None-Match": '"other"', **late}).status_code == 200
+    assert c.get("/static/office3d.js", headers={"If-None-Match": r.headers["etag"], **late}).status_code == 304
 
 
 def test_favicon(hub):
@@ -1260,3 +1265,158 @@ def test_lan_urls_respects_bind(make_hub, monkeypatch):
     mod, c = make_hub(TOKEN)
     info = c.post("/api/devices/pair", json={}, headers=AUTH).json()
     assert info["lanOpen"] is False and info["urls"] == [] and len(info["code"]) == 6
+
+
+# ---------- 일정·진척 ----------
+
+def plan_row(project="shop", ts=100, **kw):
+    return {"project": project, "goal": "v1", "due": "2026-12-05", "next": "", "risk": "", "ts": ts,
+            "ms": [{"t": "a", "due": "2026-11-01", "st": "completed"}, {"t": "b", "due": "", "st": "in_progress"},
+                   {"t": "c", "due": "", "st": "pending"}], **kw}
+
+
+def test_progress_in_snapshot_with_computed_pct(hub):
+    _, c = hub
+    assert c.get("/api/state").json()["progress"] == []
+    c.post("/api/ingest", json={"host": "mac", "agents": [], "meta": {"progress": [plan_row(pct=99, extra=1)]}})
+    s = c.get("/api/state").json()
+    (r,) = s["progress"]
+    assert (r["project"], r["host"], r["done"], r["total"], r["pct"]) == ("shop", "mac", 1, 3, 33) and "extra" not in r
+    assert "progress" not in s["hosts"][0]
+
+
+def test_progress_cleans_bad_rows(hub):
+    _, c = hub
+    bad = [{"project": ""}, "x", {"project": "no-ms", "ms": []},
+           {"project": "ok", "due": "soon", "ts": "x", "ms": [{"t": "m", "st": "weird", "due": "2026-13"}, {"t": ""}, 3]}]
+    c.post("/api/ingest", json={"host": "mac", "agents": [], "meta": {"progress": bad}})
+    (r,) = c.get("/api/state").json()["progress"]
+    assert r["project"] == "ok" and r["due"] == "" and r["ts"] == 0 and r["ms"] == [{"t": "m", "due": "", "st": "pending"}]
+
+
+def test_progress_latest_host_wins_and_patch_updates(hub):
+    _, c = hub
+    c.post("/api/ingest", json={"host": "mac", "agents": [], "seq": 1, "meta": {"progress": [plan_row(ts=100)]}})
+    c.post("/api/ingest", json={"host": "pc", "agents": [], "meta": {"progress": [plan_row(ts=200, goal="v2"), plan_row("other", 50)]}})
+    rows = c.get("/api/state").json()["progress"]
+    assert [(r["project"], r["host"], r["goal"]) for r in rows] == [("other", "pc", "v1"), ("shop", "pc", "v2")]
+    v = c.get("/health").json()["version"]
+    # 같은 값이면 화면에 알리지 않고, 예전 수집기(meta 에 progress 없음)는 저장해 둔 값을 건드리지 않는다
+    r = c.post("/api/ingest/patch", json={"host": "mac", "base": 1, "seq": 2, "set": [], "del": [], "order": [], "meta": {"progress": [plan_row(ts=100)]}})
+    assert r.json()["ok"] is True and c.get("/health").json()["version"] == v
+    c.post("/api/ingest/patch", json={"host": "mac", "base": 2, "seq": 3, "set": [], "del": [], "order": [], "meta": {}})
+    assert len(c.get("/api/state").json()["progress"]) == 2 and c.get("/health").json()["version"] == v
+    # 파일을 지워 빈 목록이 오면 그 컴퓨터 것은 빠진다
+    c.post("/api/ingest/patch", json={"host": "pc", "base": None, "seq": 1, "set": [], "del": [], "order": [], "meta": {}})
+    c.post("/api/ingest", json={"host": "pc", "agents": [], "meta": {"progress": []}})
+    assert [(r["project"], r["host"]) for r in c.get("/api/state").json()["progress"]] == [("shop", "mac")]
+
+
+def test_progress_survives_hub_restart(make_hub):
+    _, c = make_hub()
+    c.post("/api/ingest", json={"host": "mac", "agents": [], "meta": {"progress": [plan_row()]}})
+    _, c2 = make_hub()
+    s = c2.get("/api/state").json()
+    assert s["hosts"] == [] and [r["project"] for r in s["progress"]] == ["shop"]
+
+
+# ---------- 분류(층 묶음·작업 종류) ----------
+def _titles(c, *rows, host="m1"):
+    r = c.post("/api/ingest", headers=AUTH, json={"host": host, "agents": [agent(sid, project=p, title=title, kind=kind) for sid, p, title, kind in rows]})
+    assert r.status_code == 200, r.text
+    return r
+
+
+def test_atlas_rule_labels_work_in_snapshot(hub):
+    _, c = hub
+    _titles(c, ("s1", "shop", "로그인 오류 고치기", "idle"), ("s2", "shop", "결제 기능 구현", "idle"), ("s3", "blog", "README 번역", "idle"),
+            ("s4", "blog", "Make the decision log", "idle"))
+    a = c.get("/api/state").json()["atlas"]
+    assert a["groups"] == [] and a["projects"] == {}
+    assert a["work"] == {"m1/s1": "fix", "m1/s2": "feature", "m1/s3": "docs", "m1/s4": "other"}   # decision 의 ci 는 낱말이 아니다
+
+
+def test_atlas_put_groups_and_user_work(make_hub):
+    mod, c = make_hub(TOKEN)
+    _titles(c, ("s1", "shop", "결제 기능 구현", "idle"))
+    body = {"groups": ["제품", "글"], "projects": {"shop": "제품", "ghost": "없는 묶음"}}
+    assert c.put("/api/atlas", json=body).status_code == 401
+    d = c.put("/api/atlas", json=body, headers=AUTH).json()
+    assert d["groups"] == ["제품", "글"] and d["projects"] == {"shop": {"g": "제품", "by": "user"}} and "shop" in d["known"]
+    assert c.get("/api/state").json()["atlas"]["projects"] == {"shop": "제품"}
+    assert c.put("/api/atlas", json={"groups": [str(i) for i in range(8)], "projects": {}}, headers=AUTH).status_code == 422
+    # 사람이 고른 작업 종류는 제목이 바뀌어도 남고, 빈 값이면 규칙으로 돌아간다
+    assert c.put("/api/atlas/work", json={"host": "m1", "session": "s1", "work": "ops"}, headers=AUTH).status_code == 200
+    _titles(c, ("s1", "shop", "버그 고치기", "idle"))
+    assert c.get("/api/state").json()["atlas"]["work"]["m1/s1"] == "ops"
+    c.put("/api/atlas/work", json={"host": "m1", "session": "s1", "work": ""}, headers=AUTH)
+    assert c.get("/api/state").json()["atlas"]["work"]["m1/s1"] == "fix"
+    assert c.put("/api/atlas/work", json={"host": "m1", "session": "s1", "work": "nope"}, headers=AUTH).status_code == 422
+    # 다시 띄워도 묶음이 남는다
+    mod2, c2 = make_hub(TOKEN)
+    assert c2.get("/api/atlas").json()["groups"] == ["제품", "글"]
+
+
+def test_atlas_ai_drafts_groups_and_keeps_user_choices(make_hub):
+    mod, c = make_hub(TOKEN)
+    _titles(c, ("s1", "shop", "결제 화면", "idle"), ("s2", "blog", "글 다듬기", "idle"), ("s3", "infra", "서버 살펴보기", "idle"))
+    asked = []
+
+    def fake(system, prompt, schema):
+        data = json.loads(prompt)
+        asked.append(data)
+        if "sessions" in data:
+            return {"labels": [{"n": s["n"], "work": "docs" if s["project"] == "blog" else "feature"} for s in data["sessions"]] + [{"n": 99, "work": "fix"}]}
+        if "groups" in data:   # 묶음이 있을 때: 남은 프로젝트만 묻는다
+            return {"items": [{"project": p["project"], "group": "제품"} for p in data["projects"]] + [{"project": "x", "group": "없음"}]}
+        return {"groups": [{"name": "제품", "projects": ["shop", "모르는 것"]}, {"name": "글", "projects": ["blog"]}, {"name": "빈 묶음", "projects": []}]}
+
+    mod.atlas.ask = fake
+    assert c.post("/api/atlas/ai").status_code == 401
+    assert mod.atlas.start(wait=True)
+    a = c.get("/api/state").json()["atlas"]
+    assert a["groups"] == ["제품", "글"] and a["projects"] == {"shop": "제품", "blog": "글"}   # 답에 없던 infra 는 미분류로 남는다
+    assert a["work"] == {"m1/s1": "feature", "m1/s2": "docs", "m1/s3": "feature"}
+    assert a["ai"]["running"] is False and a["ai"]["error"] == "" and a["ai"]["done"] == a["ai"]["total"] == 6
+    # 사람이 고친 배정·종류는 다음 정리에서 그대로, 남은 프로젝트만 있는 묶음에 넣는다. 이미 붙인 세션은 다시 묻지 않는다
+    c.put("/api/atlas", json={"groups": ["제품", "글"], "projects": {"shop": "글", "blog": "글"}}, headers=AUTH)
+    c.put("/api/atlas/work", json={"host": "m1", "session": "s2", "work": "ops"}, headers=AUTH)
+    asked.clear()
+    assert mod.atlas.start(wait=True)
+    assert [sorted(d) for d in asked] == [["groups", "projects"]] and [p["project"] for p in asked[0]["projects"]] == ["infra"]
+    d = c.get("/api/atlas").json()
+    assert d["projects"] == {"shop": {"g": "글", "by": "user"}, "blog": {"g": "글", "by": "ai"}, "infra": {"g": "제품", "by": "ai"}}
+    assert c.get("/api/state").json()["atlas"]["work"]["m1/s2"] == "ops"
+    # AI 가 붙인 종류는 제목이 바뀌면 규칙으로 돌아간다
+    _titles(c, ("s1", "shop", "결제 오류 고치기", "idle"))
+    assert c.get("/api/state").json()["atlas"]["work"]["m1/s1"] == "fix"
+
+
+def test_atlas_ai_error_is_reported_and_missing_cli_is_503(make_hub, monkeypatch):
+    mod, c = make_hub(TOKEN)
+    _titles(c, ("s1", "shop", "결제 화면", "idle"))
+
+    def boom(system, prompt, schema):
+        raise RuntimeError("Claude CLI 오류: 한도")
+
+    mod.atlas.ask = boom
+    assert mod.atlas.start(wait=True)
+    ai = c.get("/api/state").json()["atlas"]["ai"]
+    assert ai["running"] is False and "한도" in ai["error"] and c.get("/api/state").json()["atlas"]["groups"] == []
+    mod.atlas.ask = mod.atlas_mod.ask_claude
+    mod.atlas._bin = (time.time(), None)   # CLI 가 없는 허브(도커 등)
+    assert c.get("/api/state").json()["atlas"]["ai"]["ready"] is False
+    assert c.post("/api/atlas/ai", headers=AUTH).status_code == 503
+
+
+def test_stats_split_active_time_by_work_type(hub):
+    mod, _ = hub
+    st, t0 = mod.Stats(), time.time()
+    work = lambda a: a["w"]  # noqa: E731
+    ag = [{"id": "s1", "project": "shop", "kind": "working", "w": "fix"}, {"id": "s2", "project": "shop", "kind": "working", "w": "docs"},
+          {"id": "s3", "project": "blog", "kind": "idle", "w": "ops"}]
+    st.observe("m1", ag, now=t0, work=work)
+    st.observe("m1", ag, now=t0 + 10, work=work)
+    row = st.summary(1)["days"][-1]["projects"]
+    assert row["shop"]["active"] == 10 and row["shop"]["work"] == {"fix": 10, "docs": 10}
+    assert "work" not in row.get("blog", {})

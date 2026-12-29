@@ -1,5 +1,6 @@
 // 영어 사전: 사무실 화면(index.html)의 정적 문구. 키는 HTML 에 쓰인 한국어 그대로(앞뒤 공백 제외)
 I18N.add({
+  "앞쪽 층 보기": "Show previous floors", "뒤쪽 층 보기": "Show next floors",
   "요약": "Summary", "오늘": "Today", "7일": "7 days", "허브가 세션을 본 때부터 셉니다": "Counted since the hub first saw each session",
   "Claude 사무실": "Claude Office",
   // 왼쪽 위 순회
@@ -42,6 +43,7 @@ I18N.add({
   "10분": "10 min", "30분": "30 min",
   // 사용 한도 상세
   "사용 한도": "Usage limits",
+  "일정": "Schedule", "일정 — 프로젝트마다 진척률·다음 마일스톤·기한": "Schedule — progress, next milestone and due date per project",
   "다시보기": "Replay", "실시간으로": "Back to live", "남은 일": "What's left",
   "이 층": "This floor", "모든 층": "All floors",
   "남은 일 — 모든 세션의 할 일·나를 기다리는 것 (L)": "What's left — every session's todos and what's waiting on you (L)",
@@ -68,4 +70,11 @@ I18N.add({
   "Claude 에게 보낼 말 (⌘/Ctrl + Enter 로 보내기)": "Message to Claude (⌘/Ctrl + Enter to send)",
   "보내기": "Send",
   "어디서 무엇을 하나": "Who does what where",
+  "묶음별": "By group",
+  "작업 종류별": "By work type",
+  "지도": "Map",
+  "넓게 보기": "Wide views",
+  "소식 — 모든 층의 세션이 일을 마치거나 시작한 순간 (F)": "Feed — when sessions on any floor finish or start work (F)",
+  "위아래로 끌어 높이 조절(아주 낮추면 닫힘)": "Drag up or down to resize (drag very low to close)",
+  "타임라인 (T)": "Timeline (T)",
 });

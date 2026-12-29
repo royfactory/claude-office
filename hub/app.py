@@ -54,6 +54,7 @@ from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel, Field, field_validator  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # 시험·도구가 app.py 를 경로로 읽어도 옆 모듈을 찾게
+import atlas as atlas_mod  # noqa: E402
 import tgbridge  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent   # 저장소 루트(도커 안에서는 / 이라 data 가 /data 가 된다)
@@ -168,7 +169,7 @@ DEFAULT_CONFIG: dict = {
     "weather": True,       # 날씨(브라우저 위치 권한이 있을 때만)
     "lookVersion": LOOK_VERSION,   # 기본 캐릭터 그림 묶음 번호. 새 설정은 이미 받은 상태
     # 텔레그램(봇 토큰은 .env OFFICE_TELEGRAM_TOKEN): 알릴 일, 완료 알림 기준 초, 내용 수준, 붙인 세션의 답, 승인 단추
-    "telegram": {"notify": ["approval", "done"], "doneSec": 60, "detail": "basic", "replies": True, "replyStyle": "line", "approvals": False,
+    "telegram": {"notify": ["approval", "done"], "doneSec": 60, "detail": "basic", "replies": True, "replyStyle": "line", "approvals": False, "digestMin": 0,
                  "quietFrom": "", "quietTo": "", "quietKeep": ["approval"]},
 }
 
@@ -234,6 +235,8 @@ class TelegramCfg(BaseModel):
     """텔레그램 알림·대화 설정(봇 토큰·연결된 채팅은 여기 두지 않는다 — .env 와 data/telegram.json)."""
     notify: list[Literal["approval", "done", "stalled"]] = ["approval", "done"]
     doneSec: int = Field(60, ge=0, le=6 * 3600)   # 이보다 오래 일한 턴이 끝났을 때만 '완료' 알림
+    # 알림 모으기(분, 0 = 바로 보냄): 완료·막힘 알림을 이 주기마다 요약 한 건으로. 승인 대기는 늘 바로 보낸다
+    digestMin: int = Field(0, ge=0, le=24 * 60)
     detail: Literal["basic", "minimal"] = "basic"   # minimal: 무슨 일·어느 층만(제목·도구·말풍선 빼고)
     replies: bool = True     # 붙인 세션의 답을 텔레그램으로
     replyStyle: Literal["line", "full"] = "line"   # line: 한 줄(첫 문장, 전체는 /more) · full: 답 전체
@@ -369,6 +372,17 @@ class Hub:
         self.decided = asyncio.Condition()       # 결정이 나면 기다리는 승인 훅을 깨운다
         self.closing = False   # 종료 신호를 받았다 — 열린 SSE·롱폴링을 바로 끝낸다
         self.conflicts: dict[str, float] = {}   # 호스트 이름 → 다른 컴퓨터가 같은 이름으로 보내려 한 마지막 시각
+        self.progress: dict[str, list] = {}     # 호스트 이름 → 그 컴퓨터의 프로젝트 일정(파일에도 남긴다)
+
+    def plan(self) -> list:
+        """프로젝트마다 한 줄. 여러 컴퓨터가 같은 프로젝트를 보냈으면 가장 최근에 고친 것. 진척률은 완료한 마일스톤 / 전체."""
+        best: dict[str, dict] = {}
+        for host, rows in sorted(self.progress.items()):
+            for r in rows:
+                if r["project"] not in best or r["ts"] > best[r["project"]]["ts"]:
+                    done = sum(m["st"] == "completed" for m in r["ms"])
+                    best[r["project"]] = {**r, "host": host, "done": done, "total": len(r["ms"]), "pct": round(100 * done / len(r["ms"]))}
+        return sorted(best.values(), key=lambda r: r["project"].lower())
 
     @staticmethod
     def online(h: dict, now: float) -> bool:
@@ -406,7 +420,7 @@ class Hub:
                 "config": self.config, "messaging": {"ready": self.messaging_ready(), "auth": bool(TOKEN)},
                 "messages": msgs, "approvals": appr,
                 "approvalsReady": bool(TOKEN) and bool(self.config.get("approvals")),
-                "telegram": tg.snapshot()}
+                "telegram": tg.snapshot(), "progress": self.plan(), "atlas": atlas.snapshot(agents)}
 
     async def close(self) -> None:
         """종료가 시작되면 기다리는 SSE·롱폴링을 모두 깨워 바로 끝나게 한다."""
@@ -448,7 +462,8 @@ class Stats:
     def _num(v) -> int:
         return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else 0
 
-    def observe(self, host: str, agents: list, now: float | None = None) -> None:
+    def observe(self, host: str, agents: list, now: float | None = None, work=None) -> None:
+        """work: 세션 → 작업 종류(분류 모듈). 주면 프로젝트의 활동 시간을 그때 일하던 세션들의 작업 종류에도 나눠 적는다."""
         now = time.time() if now is None else now
         day = self.days.setdefault(time.strftime("%Y-%m-%d", time.localtime(now)), {})
         rows = []
@@ -475,8 +490,10 @@ class Stats:
                 row["sessions"].append(sid)
             self.prev[key] = cur
         # 활동 시간 = 그 프로젝트에서 누구든 일하던 실제 경과 시간(세션·서브에이전트가 겹쳐도 한 번만). 컴퓨터별로 재고 더한다
-        busy = {str(a.get("project") or a.get("name") or "?")[:80] for a in agents
-                if isinstance(a, dict) and a.get("kind") in ACTIVE_KINDS}
+        busy: dict[str, set] = {}   # 지금 일하는 프로젝트 → 그 세션들의 작업 종류
+        for a in agents:
+            if isinstance(a, dict) and a.get("kind") in ACTIVE_KINDS:
+                busy.setdefault(str(a.get("project") or a.get("name") or "?")[:80], set()).update([work(a)] if work else [])
         for proj in {r[1] for r in rows}:
             pk = f"{host}#project:{proj}"
             p = self.prev.get(pk)
@@ -485,6 +502,10 @@ class Stats:
                 if 0 < gap <= STATS_GAP_SEC:
                     row = day.setdefault(proj, {"active": 0, "tools": 0, "add": 0, "del": 0, "out": 0, "sessions": []})
                     row["active"] = round(row["active"] + gap, 1)
+                    if busy[proj]:   # 한 프로젝트에서 종류가 다른 세션이 함께 일하면 종류마다 그 시간을 적는다
+                        by = row.setdefault("work", {})
+                        for k in busy[proj]:
+                            by[k] = round(by.get(k, 0) + gap, 1)
             self.prev[pk] = {"ts": now, "busy": proj in busy}
         self.dirty = True
 
@@ -506,13 +527,53 @@ class Stats:
         out = []
         for i in range(days - 1, -1, -1):
             d = time.strftime("%Y-%m-%d", time.localtime(now - i * 86400))
-            projs = {p: {k: (len(v["sessions"]) if k == "sessions" else v[k]) for k in ("active", "tools", "add", "del", "out", "sessions")}
+            projs = {p: {**{k: (len(v["sessions"]) if k == "sessions" else v[k]) for k in ("active", "tools", "add", "del", "out", "sessions")},
+                         **({"work": v["work"]} if v.get("work") else {})}
                      for p, v in self.days.get(d, {}).items()}
             out.append({"date": d, "projects": projs})
         return {"today": out[-1]["date"], "days": out}
 
 
 stats = Stats()
+
+
+# ---------- 분류(층 묶음·작업 종류) ----------
+class _AtlasOps:
+    """분류 모듈(atlas.py)이 허브에 묻는 것."""
+    loop: asyncio.AbstractEventLoop | None = None   # AI 정리는 다른 스레드에서 돈다 — 화면에 알릴 때 이 루프로 넘긴다
+
+    @staticmethod
+    def agents() -> list[dict]:
+        now = time.time()
+        return [{**a, "host": name} for name, h in hub.hosts.items() if hub.state(h, now) != "off" for a in h["agents"] if isinstance(a, dict)]
+
+    @staticmethod
+    def projects() -> list[dict]:
+        """아는 프로젝트 전부: 지금 보이는 세션, 일정 파일, 최근 30일 요약에 나온 것. hints 는 AI 가 성격을 짐작할 세션 제목·목표."""
+        hints: dict[str, list] = {}
+        for a in _AtlasOps.agents():
+            if a.get("project"):
+                hints.setdefault(str(a["project"])[:80], []).append(str(a.get("title") or a.get("name") or ""))
+        for r in hub.plan():
+            hints.setdefault(r["project"], []).append(r.get("goal") or "")
+        cut = time.strftime("%Y-%m-%d", time.localtime(time.time() - 30 * 86400))
+        for d, projs in stats.days.items():
+            if d >= cut:
+                for p in projs:
+                    hints.setdefault(p, [])
+        return [{"project": p, "hints": [h for h in v if h]} for p, v in sorted(hints.items()) if p and p != "?"]
+
+    @staticmethod
+    def english() -> bool:
+        return hub.config.get("language") == "en"
+
+    @classmethod
+    def changed(cls) -> None:
+        if cls.loop and cls.loop.is_running():
+            asyncio.run_coroutine_threadsafe(hub.bump(), cls.loop)
+
+
+atlas = atlas_mod.Atlas(DATA / "atlas.json", _AtlasOps)
 
 
 def require_write(request: Request) -> None:
@@ -670,6 +731,7 @@ async def _expire_loop() -> None:
     while True:
         await asyncio.sleep(5)
         try:
+            tg.tick()   # 모아 둔 텔레그램 알림: 수집기가 조용해도 주기가 차면 보낸다
             online, flushed = await _expire_tick(online, flushed)
         except Exception as e:   # 한 번의 오류로 끊김 처리·요약 저장이 조용히 멈추지 않게
             print(f"[hub] 주기 작업 오류: {e!r}", file=sys.stderr, flush=True)
@@ -737,6 +799,7 @@ async def lifespan(_app: FastAPI):
     task = asyncio.create_task(_expire_loop())
     _hook_exit_signals(asyncio.get_running_loop())   # uvicorn 은 serve 를 마치면 자기 처리기 이전 것으로 되돌린다
     tg.start(asyncio.get_running_loop())
+    _AtlasOps.loop = asyncio.get_running_loop()
     yield
     tg.stop()
     await hub.close()
@@ -754,6 +817,15 @@ NO_CACHE = {"Cache-Control": "no-cache"}
 
 
 class _Static(StaticFiles):
+    def is_not_modified(self, response_headers, request_headers):
+        # 브라우저가 ETag 를 보냈으면 그것만 본다. 기본 동작은 ETag 가 달라도 "그 뒤로 안 바뀜"(날짜)이면 304 를
+        # 줘서, 파일 날짜가 더 이른 판으로 바뀌면(다른 폴더의 허브로 옮김·예전 커밋으로 되돌림) 브라우저가
+        # 새 index.html 에 예전 office3d.js 를 섞어 써 화면이 깨졌다
+        tags = request_headers.get("if-none-match")
+        if tags is not None:
+            return response_headers.get("etag") in [x.strip(" W/") for x in tags.split(",")]
+        return super().is_not_modified(response_headers, request_headers)
+
     async def get_response(self, path, scope):
         r = await super().get_response(path, scope)
         r.headers.setdefault("Cache-Control", "no-cache")
@@ -884,7 +956,7 @@ def _host_of(body: dict) -> str:
     return host
 
 
-SETUP_INTS = ("roots", "hooks", "approveHook", "statusline", "todoTools", "gitDenied", "rules")
+SETUP_INTS = ("roots", "hooks", "approveHook", "statusline", "todoTools", "gitDenied", "rules", "progressSkill")
 SETUP_BOOLS = ("messagesEnv", "approveEnv")
 
 
@@ -905,7 +977,8 @@ def _meta_of(body: dict) -> dict:
         rows = su.get("rootsDetail")
         if isinstance(rows, list):
             clean["rootsDetail"] = [
-                {"label": str(r.get("label", ""))[:160], **{k: bool(r.get(k)) for k in ("hooks", "approveHook", "statusline", "todoTools", "rule")}}
+                {"label": str(r.get("label", ""))[:160], **{k: bool(r.get(k)) for k in ("hooks", "approveHook", "statusline", "todoTools", "rule")},
+                 **({"progressSkill": bool(r["progressSkill"])} if "progressSkill" in r else {})}
                 for r in rows[:20] if isinstance(r, dict)]
         out["setup"] = clean
     sy = meta.get("sys")
@@ -914,6 +987,65 @@ def _meta_of(body: dict) -> dict:
         out["sys"] = {k: (max(0, min(100, int(sy[k]))) if num(sy.get(k)) else None) for k in ("cpu", "gpu", "mem", "disk")}
         out["sys"].update({k: int(sy[k]) for k in ("memTotal", "diskTotal", "ts") if num(sy.get(k)) and sy[k] >= 0})
     return out
+
+
+# ---------- 일정·진척 ----------
+# 수집기가 그 컴퓨터의 일정 파일(~/.claude-office/progress/*.json, Claude 의 progress 스킬이 쓴다)을 meta.progress 로 보낸다.
+# 컴퓨터가 꺼져도 마지막 값을 보여 주려고 파일에 남긴다. 같은 프로젝트를 여러 컴퓨터가 보내면 가장 최근에 고친 것을 쓴다.
+PROGRESS_PATH = DATA / "progress.json"
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_MS_STATES = ("completed", "in_progress", "pending")
+
+
+def _progress_of(meta: dict) -> list | None:
+    """meta.progress 를 형식에 맞춰 남긴다. 키가 없으면(예전 수집기) None — 저장해 둔 값을 건드리지 않는다."""
+    rows = meta.get("progress")
+    if not isinstance(rows, list):
+        return None
+    text = lambda v, n: v[:n] if isinstance(v, str) else ""                      # noqa: E731
+    date = lambda v: v if isinstance(v, str) and _DATE_RE.match(v) else ""       # noqa: E731
+    out = []
+    for r in rows[:50]:
+        if not isinstance(r, dict) or not isinstance(r.get("project"), str) or not r["project"].strip():
+            continue
+        ms = [{"t": text(m.get("t"), 80), "due": date(m.get("due")), "st": m.get("st") if m.get("st") in _MS_STATES else "pending"}
+              for m in (r.get("ms") if isinstance(r.get("ms"), list) else [])[:20] if isinstance(m, dict) and text(m.get("t"), 80)]
+        if not ms:
+            continue
+        ts = r.get("ts")
+        out.append({"project": r["project"].strip()[:80], "goal": text(r.get("goal"), 80), "due": date(r.get("due")),
+                    "next": text(r.get("next"), 120), "risk": text(r.get("risk"), 120),
+                    "ts": int(ts) if isinstance(ts, (int, float)) and not isinstance(ts, bool) and ts > 0 else 0, "ms": ms})
+    return out
+
+
+def _load_progress() -> dict:
+    try:
+        raw = json.loads(PROGRESS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {h: rows for h, rows in raw.items() if isinstance(h, str) and isinstance(rows, list)} if isinstance(raw, dict) else {}
+
+
+def _set_progress(host: str, rows: list | None) -> bool:
+    """그 컴퓨터의 일정을 바꿔 넣는다(None 이면 그대로). 바뀌었으면 파일에 남기고 True."""
+    if rows is None or hub.progress.get(host, []) == rows:
+        return False
+    if rows:
+        hub.progress[host] = rows
+    else:
+        hub.progress.pop(host, None)
+    try:
+        DATA.mkdir(parents=True, exist_ok=True)
+        tmp = PROGRESS_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(hub.progress, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(PROGRESS_PATH)
+    except OSError as e:
+        print(time.strftime("%Y-%m-%d %H:%M:%S"), "일정 저장 실패:", repr(e), flush=True)
+    return True
+
+
+hub.progress = _load_progress()
 
 
 def _seq_of(v) -> int | None:
@@ -930,12 +1062,13 @@ async def ingest(request: Request) -> dict:
         raise HTTPException(400, "host·agents 형식이 맞지 않다")
     meta = _meta_of(body)
     machine = _check_machine(host, body)
+    plan = _set_progress(host, _progress_of(body.get("meta") if isinstance(body.get("meta"), dict) else {}))
     prev = hub.hosts.get(host)
     hub.hosts[host] = {"receivedAt": time.time(), "agents": agents, "meta": meta, "seq": _seq_of(body.get("seq")), "machine": machine}
-    stats.observe(host, agents)
+    stats.observe(host, agents, work=lambda a: atlas.work_of(host, a)[0])
     tg.observe(host, agents)
     timeline.observe(host, agents)
-    if prev is None or prev["agents"] != agents or prev.get("meta") != meta or prev.get("offline"):
+    if plan or prev is None or prev["agents"] != agents or prev.get("meta") != meta or prev.get("offline"):
         await hub.bump()
     return _ingest_reply(host)
 
@@ -969,9 +1102,10 @@ async def ingest_patch(request: Request) -> dict:
         by[a["id"]] = a
     agents = [by[i] for i in order if isinstance(i, str) and i in by]
     meta = _meta_of(body)
-    changed = bool(set_ or dels) or [a.get("id") for a in h["agents"]] != [a.get("id") for a in agents] or h.get("meta") != meta
+    plan = _set_progress(host, _progress_of(body.get("meta") if isinstance(body.get("meta"), dict) else {}))
+    changed = plan or bool(set_ or dels) or [a.get("id") for a in h["agents"]] != [a.get("id") for a in agents] or h.get("meta") != meta
     hub.hosts[host] = {"receivedAt": time.time(), "agents": agents, "meta": meta, "seq": seq, "machine": machine}
-    stats.observe(host, agents)
+    stats.observe(host, agents, work=lambda a: atlas.work_of(host, a)[0])
     tg.observe(host, agents)
     timeline.observe(host, agents)
     if changed:
@@ -998,7 +1132,7 @@ async def state() -> dict:
     return hub.snapshot()
 
 
-PATCH_KEYS = ("config", "messaging", "messages", "approvals", "approvalsReady", "telegram")
+PATCH_KEYS = ("config", "messaging", "messages", "approvals", "approvalsReady", "telegram", "progress", "atlas")
 
 
 def _agent_key(a: dict) -> str:
@@ -1545,6 +1679,53 @@ async def timeline_day(request: Request, date: str = "") -> Response:
 @app.get("/api/stats", dependencies=[Depends(require_read)])
 async def get_stats(days: int = 7) -> dict:
     return stats.summary(max(1, min(days, 90)))
+
+
+class AtlasPut(BaseModel):
+    groups: list[Annotated[str, Field(min_length=1, max_length=24)]] = Field(max_length=atlas_mod.MAX_GROUPS)
+    projects: dict[Annotated[str, Field(min_length=1, max_length=80)], Annotated[str, Field(max_length=24)]] = Field(default={}, max_length=500)
+
+
+class AtlasWork(BaseModel):
+    host: str = Field(min_length=1, max_length=40)
+    session: str = Field(min_length=1, max_length=128)
+    work: Literal["", "feature", "fix", "refactor", "research", "docs", "test", "ops", "other"]
+
+
+@app.get("/api/atlas", dependencies=[Depends(require_read)])
+async def get_atlas() -> dict:
+    """관리 화면용: 묶음, 프로젝트 배정(누가 정했는지), 아는 프로젝트 전부."""
+    return atlas.detail()
+
+
+@app.put("/api/atlas", dependencies=[Depends(require_write)])
+async def put_atlas(b: AtlasPut) -> dict:
+    """묶음 순서·이름과 프로젝트 배정을 통째로 바꾼다(묶음이 빈 프로젝트는 배정을 지운다)."""
+    try:
+        atlas.put(b.groups, b.projects)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    await hub.bump()
+    return atlas.detail()
+
+
+@app.put("/api/atlas/work", dependencies=[Depends(require_write)])
+async def put_atlas_work(b: AtlasWork) -> dict:
+    """세션의 작업 종류를 사람이 고른다(빈 값 = 자동으로 되돌림)."""
+    atlas.set_work(b.host, b.session, b.work)
+    await hub.bump()
+    return {"ok": True}
+
+
+@app.post("/api/atlas/ai", dependencies=[Depends(require_write)])
+async def post_atlas_ai() -> dict:
+    """「AI로 정리」: 허브 컴퓨터의 Claude CLI 로 묶음 초안과 세션의 작업 종류를 만든다. 뒤에서 돌고 진행은 상태(atlas.ai)에 실린다."""
+    if not atlas.ready():
+        raise HTTPException(503, "허브 컴퓨터에서 Claude CLI 를 찾지 못했다(OFFICE_CLAUDE_BIN 으로 위치를 알려 줄 수 있다)")
+    if not atlas.start():
+        raise HTTPException(409, "이미 정리하는 중이다")
+    await hub.bump()
+    return {"ok": True}
 
 
 @app.get("/api/config", dependencies=[Depends(require_read)])

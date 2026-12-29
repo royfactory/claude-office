@@ -31,4 +31,13 @@ I18N.add({
   "걷기 이미지는 방향마다 4장까지다": "Up to 4 walking images per direction",
   "캐릭터 id가 겹친다": "Duplicate character id",
   "연결 실패": "Connection failed",
+  "AI로 정리": "Sort with AI",
+  "정리하는 중 {d}/{n}": "Sorting {d}/{n}",
+  "프로젝트 이름과 세션 제목·할 일 제목이 Anthropic 으로 전송되고, 허브 컴퓨터에 로그인된 Claude 구독 사용량이 조금 듭니다. 정리할까요?": "Project names, session titles and to-do titles are sent to Anthropic, and this uses a little of the Claude subscription signed in on the hub computer. Sort now?",
+  "허브 컴퓨터에서 Claude CLI 를 찾지 못했다(OFFICE_CLAUDE_BIN 으로 위치를 알려 줄 수 있다)": "Claude CLI was not found on the hub computer (set OFFICE_CLAUDE_BIN to point to it)",
+  "허브 컴퓨터에서 Claude CLI 를 찾지 못했다": "Claude CLI was not found on the hub computer",
+  "이미 정리하는 중이다": "Already sorting",
+  "AI 응답이 3분 안에 오지 않아 멈췄다. 이미 정리된 것은 저장됐다": "The AI did not answer within 3 minutes, so it stopped. What was already sorted is saved",
+  "Claude CLI 로그인이 필요하다 — 허브 컴퓨터에서 claude 로 로그인하거나, 허브 .env 의 OFFICE_CLAUDE_CONFIG_DIR 에 로그인된 설정 폴더를 적는다": "Claude CLI needs a login — sign in with claude on the hub computer, or set OFFICE_CLAUDE_CONFIG_DIR in the hub's .env to a signed-in config folder",
+  "묶음을 만들지 못했다. 다시 시도해 보세요": "Could not make groups. Please try again",
 });

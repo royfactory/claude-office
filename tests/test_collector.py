@@ -1521,3 +1521,65 @@ def test_collect_marks_asks_only_after_turn(collector, home):
     assert collect_one(collector)["asks"] is True
     make_session(home, recs, status="busy")
     assert collect_one(collector)["asks"] is False
+
+
+# ---------- 일정·진척(progress_rows) ----------
+
+def write_plan(home, name, data):
+    d = home / ".claude-office" / "progress"
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / (name + ".json")
+    p.write_text(data if isinstance(data, str) else json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return p
+
+
+PLAN = {"project": "shop", "goal": "v1 출시", "due": "2026-12-05", "next": "결제 붙이기", "risk": "심사",
+        "milestones": [{"t": "로그인", "due": "2026-11-01", "st": "completed"}, {"t": "결제", "due": "내일", "st": "in_progress"},
+                       {"t": "출시", "st": "이상한 값"}, {"t": "  "}, "글자"]}
+
+
+def test_progress_rows_reads_and_cleans(collector, home):
+    assert collector.progress_rows() == []
+    write_plan(home, "shop", PLAN)
+    (row,) = collector.progress_rows()
+    assert row["project"] == "shop" and row["goal"] == "v1 출시" and row["due"] == "2026-12-05" and row["ts"] > 0
+    assert row["ms"] == [{"t": "로그인", "due": "2026-11-01", "st": "completed"}, {"t": "결제", "due": "", "st": "in_progress"},
+                         {"t": "출시", "due": "", "st": "pending"}]
+
+
+def test_progress_rows_name_falls_back_to_file_and_skips_bad_files(collector, home):
+    write_plan(home, "b-proj", {"milestones": [{"t": "하나"}]})
+    write_plan(home, "broken", "{ 깨진")
+    write_plan(home, "empty", {"milestones": []})
+    write_plan(home, "list", [1, 2])
+    (home / ".claude-office" / "progress" / "note.txt").write_text("x", encoding="utf-8")
+    assert [r["project"] for r in collector.progress_rows()] == ["b-proj"]
+
+
+def test_progress_rows_keeps_last_good_while_file_is_half_written(collector, home):
+    p = write_plan(home, "shop", PLAN)
+    assert len(collector.progress_rows()) == 1
+    p.write_text('{"milestones": [', encoding="utf-8")
+    os.utime(p, (time.time() + 5, time.time() + 5))
+    assert [r["project"] for r in collector.progress_rows()] == ["shop"]
+    p.unlink()
+    assert collector.progress_rows() == []
+
+
+def test_progress_rows_detail_none_sends_no_text(collector, home):
+    write_plan(home, "shop", PLAN)
+    (row,) = collector.progress_rows("none")
+    assert row["goal"] == row["next"] == row["risk"] == "" and row["due"] == "2026-12-05"
+    assert [m["t"] for m in row["ms"]] == ["마일스톤"] * 3 and row["ms"][0]["st"] == "completed"
+
+
+def test_setup_status_counts_progress_skill(collector, home):
+    assert collector.setup_status()["progressSkill"] == 0
+    d = home / ".claude" / "skills" / "progress"
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text("---\nname: progress\n---\n남이 만든 스킬", encoding="utf-8")
+    assert collector.skill_in(str(home / ".claude")) is False
+    (d / "SKILL.md").write_text("---\nname: progress\n---\n일정 (claude-office)", encoding="utf-8")
+    collector._setup_cache.update(at=0.0, val=None)
+    su = collector.setup_status()
+    assert su["progressSkill"] == 1 and su["rootsDetail"][0]["progressSkill"] is True

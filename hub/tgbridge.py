@@ -32,6 +32,7 @@ NUDGE_SEC = 300         # 연결 안 된 채팅에 안내를 다시 보내기까
 APPROVAL_DELAY_SEC = 3  # 승인 대기를 보고 알림을 보내기까지 — 그사이 승인 훅 요청이 오면 단추를 붙인다
 ACTIVE = {"working", "thinking", "shell", "approval", "waiting"}
 NOTIFY_KINDS = ("approval", "done", "stalled")
+DIGEST_LINES = 20       # 요약 한 건에 적는 세션 수(넘으면 '외 n개')
 STATUS_N = 12           # /status 가 보여 줄 세션 수(/status all 은 전부)
 
 # 텔레그램으로 보내는 글. 관리 화면 언어가 en 이면 영어, 아니면 한국어
@@ -67,6 +68,8 @@ STR = {
         "approval": "✋ 승인 대기 · {project}",
         "done": "✅ {project}",
         "stalled": "⏳ 막힘 · {project}",
+        "digest_head": "📋 최근 {span} 요약", "digest_done": "완료 {n}건", "digest_stalled": "막힘 {n}건",
+        "digest_turns": "{n}회", "digest_more": "… 외 {n}개",
         "allow": "✅ 이번만 허용", "deny": "❌ 거절",
         "decided_allow": "→ 허용했습니다", "decided_deny": "→ 거절했습니다",
         "decide_fail": "처리하지 못했습니다: {err}",
@@ -106,6 +109,8 @@ STR = {
         "approval": "✋ Approval · {project}",
         "done": "✅ {project}",
         "stalled": "⏳ Stuck · {project}",
+        "digest_head": "📋 Last {span}", "digest_done": "{n} done", "digest_stalled": "{n} stuck",
+        "digest_turns": "{n} turns", "digest_more": "… {n} more",
         "allow": "✅ Allow once", "deny": "❌ Deny",
         "decided_allow": "→ Allowed", "decided_deny": "→ Denied",
         "decide_fail": "Couldn't do that: {err}",
@@ -216,6 +221,7 @@ class Bridge:
         self.relayed: collections.deque = collections.deque(maxlen=400)
         self.last_reply: dict[int, tuple] = {}   # 채팅 -> (제목, 마지막 답 전문) — /more 로 전체를 보낸다
         self.nudged: dict[int, float] = {}
+        self.digest: dict[str, list] = {}    # 연결 id -> 모아 둔 알림(완료·막힘). 주기가 차면 요약 한 건으로 보낸다
         self.log: collections.deque = collections.deque(maxlen=30)
         self._q: queue.Queue = queue.Queue()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -626,6 +632,7 @@ class Bridge:
             self.seen_hosts.discard(host)
             return
         now = time.time()
+        self.tick(now)
         first = host not in self.seen_hosts
         self.seen_hosts.add(host)
         cfg = self.ops.config().get("telegram", {})
@@ -698,7 +705,9 @@ class Bridge:
     def notify(self, kind: str, host: str, a: dict, dur: float = 0) -> None:
         cfg = self.ops.config()
         tg = cfg.get("telegram", {})
-        if self.quiet(tg) and kind not in tg.get("quietKeep", ["approval"]):
+        # 알림 모으기: 완료·막힘은 바로 보내지 않고 쌓아 두었다가 주기마다 요약 한 건으로(tick). 승인 대기는 사람을 기다리니 늘 바로
+        batch = kind != "approval" and tg.get("digestMin", 0) > 0
+        if not batch and self.quiet(tg) and kind not in tg.get("quietKeep", ["approval"]):
             return   # 방해 금지 시간 — 화면에는 그대로 보인다
         s = self._s()
         # 한 줄로: 무슨 일 · 층 · 세션 제목(basic) · 도구(승인)·걸린 시간(완료). 자세한 것은 대시보드에서
@@ -731,12 +740,78 @@ class Bridge:
                 continue
             if kind == "done" and mine and tg.get("replies", True):
                 continue   # 붙인 세션의 완료는 답이 곧 온다
+            if batch:
+                self.digest.setdefault(link["id"], []).append(
+                    {"kind": kind, "host": host, "sid": a["id"], "project": project, "title": a.get("title") or a.get("name") or "",
+                     "dur": dur, "ts": time.time()})
+                continue
             chat = link["chat"]
             self.send(chat, text, after=lambda r, c=chat, h=host, sid=a["id"]: self._remember(c, r, h, sid),
                       **({"reply_markup": markup} if markup else {}))
             sent = True
         if sent:
             self._note("out", "bot", kind, a.get("title") or project, a["id"])
+
+    # ---------- 알림 모으기(주기 요약) ----------
+    def tick(self, now: float | None = None) -> None:
+        """모아 둔 알림 가운데 주기가 찬 것을 요약 한 건으로 보낸다(수집기 소식이 올 때와 허브의 주기 작업이 부른다).
+
+        주기는 첫 알림이 쌓인 때부터 센다. 방해 금지 시간에는 미뤘다가 끝나면 보낸다(그동안에도 보내기로 한 종류가 있으면 바로).
+        모으기를 끄면(digestMin 0) 남은 것을 바로 보낸다."""
+        if not self.digest:
+            return
+        now = time.time() if now is None else now
+        tg = self.ops.config().get("telegram", {})
+        period = tg.get("digestMin", 0) * 60
+        keep = tg.get("quietKeep", ["approval"])
+        for lid, evs in list(self.digest.items()):
+            link = self.link_by_id(lid)
+            if not link or link.get("muted") or not evs:
+                del self.digest[lid]
+                continue
+            if now - evs[0]["ts"] < period or (self.quiet(tg, now) and not any(e["kind"] in keep for e in evs)):
+                continue
+            del self.digest[lid]
+            waited = now - evs[0]["ts"]   # 제목의 기간: 보통은 주기 그대로, 방해 금지로 한참 미뤄졌으면 실제로 지난 시간
+            self._send_digest(link, evs, period if period and waited < 2 * period else waited, tg)
+
+    def _send_digest(self, link: dict, evs: list, span: float, tg: dict) -> None:
+        s = self._s()
+        still = {(x["host"], x["id"]) for x in self.ops.agents() if x.get("stalled")}
+        rows: dict[tuple, dict] = {}   # 세션마다 한 줄: 완료한 턴 수·걸린 시간 합, 아직 막혀 있는지
+        for e in evs:
+            k = (e["host"], e["sid"])
+            if e["kind"] == "stalled" and k not in still:
+                continue   # 그사이 풀린 막힘은 알리지 않는다
+            r = rows.setdefault(k, {"project": e["project"], "title": e["title"], "done": 0, "dur": 0.0, "stalled": False})
+            r["title"] = e["title"] or r["title"]
+            if e["kind"] == "done":
+                r["done"] += 1
+                r["dur"] += e["dur"]
+            else:
+                r["stalled"] = True
+        if not rows:
+            return
+        done, stuck = sum(r["done"] for r in rows.values()), sum(r["stalled"] for r in rows.values())
+        head = " · ".join([s["digest_head"].format(span=self._dur(span, s))] + ([s["digest_done"].format(n=done)] if done else [])
+                          + ([s["digest_stalled"].format(n=stuck)] if stuck else []))
+        lines = [head]
+        order = sorted(rows.values(), key=lambda r: (not r["stalled"], r["project"].lower(), r["title"]))
+        for r in order[:DIGEST_LINES]:
+            parts = [("⏳ " if r["stalled"] else "✅ ") + r["project"]]
+            if tg.get("detail", "basic") == "basic" and r["title"]:
+                parts.append(r["title"][:40])
+            if r["done"] > 1:
+                parts.append(s["digest_turns"].format(n=r["done"]))
+            if r["done"]:
+                parts.append(self._dur(r["dur"], s))
+            lines.append(" · ".join(parts))
+        if len(order) > DIGEST_LINES:
+            lines.append(s["digest_more"].format(n=len(order) - DIGEST_LINES))
+        chat, only = link["chat"], next(iter(rows)) if len(rows) == 1 else None
+        # 세션이 하나뿐인 요약은 답장으로 그 세션에 글을 보낼 수 있다
+        self.send(chat, "\n".join(lines), after=(lambda r, c=chat: self._remember(c, r, *only)) if only else None)
+        self._note("out", "bot", "digest", head[2:])
 
     def _remember(self, chat, res, host, sid) -> None:
         if isinstance(res, dict) and res.get("message_id"):

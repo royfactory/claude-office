@@ -785,10 +785,10 @@ const me = { pos: [0, 0], group: null, key: "" };
 // ---------- 카메라 ----------
 let zoom = 1;
 function resize() {
-  const w = stage.clientWidth, h = stage.clientHeight;
+  const w = stage.clientWidth, h = canvas.clientHeight;
   renderer.setSize(w, h, false);
   const aspect = w / h;
-  viewH = Math.max(27, 45 / aspect);     // 바닥 전체가 들어오게
+  viewH = Math.max(33, 49 / aspect);     // 바닥 전체가 들어오게
   camera.left = -viewH * aspect / 2; camera.right = viewH * aspect / 2;
   camera.top = viewH / 2; camera.bottom = -viewH / 2;
   camera.zoom = zoom;
@@ -811,7 +811,7 @@ canvas.addEventListener("pointermove", e => {
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
   drag.x = e.clientX; drag.y = e.clientY;
   if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 4) drag.moved = true;
-  const u = viewH / zoom / stage.clientHeight;
+  const u = viewH / zoom / canvas.clientHeight;
   target.addScaledVector(RIGHT, -dx * u).addScaledVector(UPG, dy * u / ELEV_SIN);
   target.x = clamp(target.x, -20, 20); target.z = clamp(target.z, -15, 15);
   placeCamera();
@@ -1148,24 +1148,9 @@ function placeCar(project, ms) {
   const car = $("car");
   if (ms) setStyle(car, "transition-duration", `${ms}ms, .3s`);
   else if (!(transit && transit.phase === "ride")) setStyle(car, "transition-duration", "");
-  if (story) { setStyle(car, "display", ""); setStyle(car, "transform", `translateY(${story.offsetTop}px)`); setStyle(car, "height", story.offsetHeight + "px"); }
-  else setStyle(car, "display", "none");
-  // 층이 바뀌었을 때만 그 층이 보이게 빌딩을 스크롤한다(매초 갱신마다 붙잡으면 손으로 스크롤할 수 없다).
-  // 엘리베이터가 움직이는 동안은 frame() 의 followCar 가 칸을 따라간다
-  if (story && project !== placeCar.last && !ms) {
-    placeCar.last = project;
-    const tower = story.closest(".tower"), top = story.offsetTop, h = story.offsetHeight;
-    if (top < tower.scrollTop || top + h > tower.scrollTop + tower.clientHeight)
-      tower.scrollTo({ top: Math.max(0, top - (tower.clientHeight - h) / 2), behavior: "smooth" });
-  }
-  if (ms) placeCar.last = project;
-}
-// 탑승 중: 움직이는 칸의 지금 위치를 읽어 빌딩 가운데에 두도록 스크롤을 맞춘다
-function followCar() {
-  const car = $("car"), tower = car.closest(".tower");
-  if (car.style.display === "none") return;
-  const y = new DOMMatrixReadOnly(getComputedStyle(car).transform).m42;
-  tower.scrollTop = Math.max(0, y - (tower.clientHeight - car.offsetHeight) / 2);
+  if (!story || !story.offsetWidth) { car.style.display = "none"; return; }
+  car.style.display = "";
+  setStyle(car, "transform", `translate(${story.offsetLeft + story.offsetWidth - 18}px, ${story.offsetTop + 3}px)`);
 }
 setInterval(rotateTick, 200);
 
@@ -1189,6 +1174,19 @@ function roomFor(key, a, parentRoom) {
   lastRoom.set(key, room);
   return room;
 }
+// ---------- 분류: 층 묶음과 작업 종류 ----------
+// 허브가 state.atlas 로 보낸다: groups(묶음 순서 — 색이 순서에 묶여 있다), projects(프로젝트 → 묶음), work(세션 → 작업 종류), ai(정리 상태)
+const GROUP_COLORS = ["#38bdf8", "#a78bfa", "#34d399", "#f59e0b", "#f472b6", "#60a5fa", "#facc15"], NO_GROUP_COLOR = "#64748b";
+const WORK = { feature: [t("기능 개발"), "#34d399"], fix: [t("버그 수정"), "#f87171"], refactor: [t("구조 정리"), "#a78bfa"], research: [t("조사·설계"), "#38bdf8"],
+  docs: [t("문서"), "#fbbf24"], test: [t("시험·검토"), "#f472b6"], ops: [t("배포·운영"), "#fb923c"], other: [t("기타"), "#64748b"] };
+const NO_ATLAS = { groups: [], projects: {}, work: {}, ai: {} };
+const atlasOf = () => (state && state.atlas) || NO_ATLAS;
+const groupOf = p => atlasOf().projects[p] || "";
+const groupColor = g => { const i = atlasOf().groups.indexOf(g); return i < 0 ? NO_GROUP_COLOR : GROUP_COLORS[i % GROUP_COLORS.length]; };
+const groupName = g => g || t("미분류");
+const workOf = a => (a && !a.virtual && !a.replay && a.host && !tgBoundTo(a).length && atlasOf().work[a.host + "/" + a.id]) || "";
+// 세션의 작업 종류 태그. '기타'는 알려 주는 것이 없어 붙이지 않는다
+function workTag(a) { const w = workOf(a); return w && w !== "other" ? `<span class="wk" style="--c:${WORK[w][1]}">${esc(WORK[w][0])}</span>` : ""; }
 function floors() {
   const m = new Map(), tg = tgFloor();
   for (const a of state.agents) {
@@ -1201,14 +1199,16 @@ function floors() {
   // 지상: 처음 시작한 순서대로 1F, 2F…  지하: 모두 쉰 채 1시간이 넘은 층, 최근에 쉰 층이 B1 이고 오래될수록 깊다
   const now = Date.now() / 1000 - skew, all = [...m.values()];
   const under = f => !f.busy && now - f.last > BASEMENT_SEC;
-  const up = all.filter(f => !under(f)).sort((x, y) => x.first - y.first).map((f, i) => ({ ...f, n: i + 1 }));
+  // 묶음이 있으면 같은 묶음의 층을 붙여 둔다: 첫 묶음이 빌딩 위쪽, 묶음이 없는 층은 맨 아래
+  const gs = atlasOf().groups, rank = f => { const i = gs.indexOf(groupOf(f.project)); return i < 0 ? gs.length : i; };
+  const up = all.filter(f => !under(f)).sort((x, y) => rank(y) - rank(x) || x.first - y.first).map((f, i) => ({ ...f, n: i + 1 }));
   const down = all.filter(under).sort((x, y) => y.last - x.last).map((f, i) => ({ ...f, n: -(i + 1), under: true }));
   if (tg) {   // 맨 위층. 비서·연결된 사람은 화면에만 있는 사람이라 근무 수에 세지 않는다
     const f = tg.floor;
     for (const a of f.agents) if (!a.virtual) { f.busy += a.kind !== "idle" ? 1 : 0; f.last = Math.max(f.last, a.lastActivity || 0); f.host = f.host || a.host; }
     up.push({ ...f, n: up.length + 1 });
   }
-  return up.concat(down).map(f => ({ ...f, git: floorGit(f) }));
+  return up.concat(down).map(f => ({ ...f, git: floorGit(f), group: f.tg ? "" : groupOf(f.project) }));
 }
 // ---------- 텔레그램 층 ----------
 // 허브에 봇이 있고 연결된 채팅이 하나라도 있으면 맨 위에 「Telegram」 층이 생긴다. 붙인 세션이 이 층으로 오고,
@@ -1237,7 +1237,7 @@ function tgFloor() {
   return { bound, floor: { project: TG_FLOOR, tg: true, agents: [bot, ...people], busy: 0, last: 0, first: 0, host: "" } };
 }
 const realN = f => f.agents.filter(a => !a.virtual).length;   // 층의 세션 수(텔레그램 층의 비서·사람은 빼고)
-const tgKindIcon = k => ({ approval: "✋", done: "✅", stalled: "⏳", reply: "💬", bind: "📎", link: "🔗", allow: "👍", deny: "🙅" }[k] || "✉️");
+const tgKindIcon = k => ({ approval: "✋", done: "✅", stalled: "⏳", digest: "📋", reply: "💬", bind: "📎", link: "🔗", allow: "👍", deny: "🙅" }[k] || "✉️");
 function tgLinks() { return (state && state.telegram && state.telegram.enabled && state.telegram.links) || []; }
 function tgBoundTo(a) { return tgLinks().filter(l => l.bind && l.bind.host === a.host && l.bind.session === a.id); }
 // 층의 git 상태: 작업 폴더(저장소 뿌리·worktree)마다 한 번씩 더한다. 수집기가 30초마다 잰 값
@@ -1616,53 +1616,137 @@ document.addEventListener("click", e => {
 });
 
 const MAX_WINDOWS = 8, ROW_WINDOWS = 3;   // 기본 밀도에서 창문 수, 한 줄 밀도에서 창문 수
+// 실시간 갱신으로 버튼이 교체돼도 키보드 탐색 위치를 유지한다.
+function updateNavigation(root, html) {
+  const active = document.activeElement;
+  const key = root.contains(active) && ["id", "p", "g", "t", "all"].find(k => active.hasAttribute("data-" + k));
+  if (!setHTML(root, html)) return false;
+  if (key) {
+    const next = [...root.querySelectorAll("[data-" + key + "]")].find(el => el.dataset[key] === active.dataset[key]);
+    next?.focus({ preventScroll: true });
+  }
+  return true;
+}
 function renderFloors(fl) {
   const now = Date.now() / 1000 - skew;
   const chars = assignCharacters(cfg, state.agents);
+  const zoned = atlasOf().groups.length > 0;
+  $("floors").classList.toggle("zoned", zoned);
   // 창문 하나 = 세션 하나. 근무 중이면 불이 켜지고 그 세션의 캐릭터가 창가에 선다
+  const plans = new Map(planItems().map(x => [x.r.project, x]));
+  const priority = f => f.project === floorKey || f.agents.some(a => a.kind === "approval" || a.stalled);
   const story = f => {
     const ws = f.agents.slice().sort((a, b) => (b.kind !== "idle") - (a.kind !== "idle") || (b.lastActivity || 0) - (a.lastActivity || 0));
-    // 밀도(fitBuilding)마다 보일 것만 CSS 가 고른다: .x = 한 줄 밀도에서 숨는 창, .m-full·.m-row = 밀도별 "+n"
+    // 세션 창과 초과 인원 표시
     const wins = ws.slice(0, MAX_WINDOWS).map((a, i) => {
       const ch = a.virtualCh || chars.get(a.id), st = stateOf(a), l = ch ? lookFor(ch, st) : { emoji: "🙂" };
       const face = l.image ? `<img src="/assets/${encodeURIComponent(l.image)}" alt="">` : esc(l.emoji || "🙂");
       return `<span class="win ${a.kind !== "idle" ? "lit" : ""} w-${st}${i >= ROW_WINDOWS ? " x" : ""}" title="${esc(a.title || a.name)} · ${STATE_WORD[st]}">${face}</span>`;
     }).join("") + (ws.length > MAX_WINDOWS ? `<span class="win more m-full">+${ws.length - MAX_WINDOWS}</span>` : "")
       + (ws.length > ROW_WINDOWS ? `<span class="win more m-row">+${ws.length - ROW_WINDOWS}</span>` : "");
-    return `<div class="story${f.project === floorKey ? " cur" : ""}${f.busy ? " busy" : ""}${f.under ? " under" : ""}" data-p="${esc(f.project)}">
+    const hide = zoned && !f.tg && !f.under && zoneOff.has(f.group) && !priority(f) && !plans.get(f.project)?.late;   // 접은 구역의 층(지금 보는 층은 남긴다)
+    const plan = plans.get(f.project);
+    const kinds = f.tg ? "" : [...new Set(ws.filter(a => a.kind !== "idle").map(workOf).filter(w => WORK[w] && w !== "other").map(w => WORK[w][0]))].join(" · ");
+    const urgent = ws.some(a => a.kind === "approval") ? t("승인 대기") : ws.some(a => a.stalled) ? t("막힘") : "";
+    // 둘째 줄: 급한 것 · 하는 일(없으면 세션 수와 마지막 활동) · 진척. 줄마다 같은 자리에 같은 순서로 둔다
+    const brief = `${f.busy ? `<em>${t("{n}명 근무 중", { n: f.busy })}</em> · ` : ""}${t("세션 {n}개", { n: realN(f) })}${f.busy || !f.last ? "" : " · " + agoSpan(f.last, t(" 전"))}`;
+    const detail = `<span class="floorDetail">
+      ${urgent ? `<span class="urgent">${urgent}</span>` : ""}
+      <span class="kinds" title="${esc(kinds)}">${esc(kinds)}</span><span class="brief">${brief}</span>
+      ${plan ? `<span class="milestone${plan.late ? " late" : ""}" title="${esc(plan.cur?.t || plan.r.goal || "")}"><i style="--pct:${Number(plan.r.pct)}%"></i>${Number(plan.r.pct)}% ${plan.fin ? t("완료") : plan.left == null ? "" : ddayText(plan.left)}</span>` : ""}
+    </span>`;
+    return `<div role="button" tabindex="0" aria-current="${f.project === floorKey}" title="${esc([f.project, f.tg ? "" : groupName(f.group), kinds, urgent, plan?.cur?.t].filter(Boolean).join(" · "))}" class="story${priority(f) ? " pinned" : ""}${plan?.late ? " overdue" : ""}${f.project === floorKey ? " cur" : ""}${f.busy ? " busy" : ""}${f.under ? " under" : ""}${hide ? " zhide" : ""}" data-p="${esc(f.project)}"${zoned && !f.tg ? ` style="--g:${groupColor(f.group)}"` : ""}>
       <span class="no" style="--h:${floorHue(f.n)}">${floorLabel(f.n)}</span>
-      <span class="info"><span class="nm"><b>${esc(f.project)}</b>${gitBadge(f.git)}</span><small>${f.busy ? `<em>${t("{n}명 근무 중", { n: f.busy })}</em> · ` : ""}${t("세션 {n}개", { n: realN(f) })}${f.busy ? "" : " · " + agoSpan(f.last, t(" 전"))}</small>
-      <span class="wins">${wins}</span><span class="cnt" title="${t("근무 중 / 세션")}"><em>${f.busy}</em>/${realN(f)}</span></span></div>`;
+      <span class="info"><span class="nm"><b>${esc(f.project)}</b>${gitBadge(f.git)}</span><small>${brief}</small>
+      <span class="wins">${wins}</span><span class="cnt" title="${t("근무 중 / 세션")}"><em>${f.busy}</em>/${realN(f)}</span></span>${detail}</div>`;
   };
-  // 위에서부터: 지상 층(높은 층 먼저) → 로비(컴퓨터들) → 지하 층(B1 부터 깊은 쪽으로)
-  const up = fl.filter(f => f.n > 0).reverse(), down = fl.filter(f => f.n < 0);
+  // 지상 층의 묶음 순서를 유지한다.
+  const up = fl.filter(f => f.n > 0).reverse();
+  // 구역: 묶음이 바뀌는 자리에 머리글(색 점 · 이름 · 층 수 · 근무 수). 누르면 그 구역의 층을 접는다
+  let lastZone = null;
+  const zone = f => {
+    if (!zoned || f.tg || f.group === lastZone) return "";
+    lastZone = f.group;
+    const mine = up.filter(x => !x.tg && x.group === f.group), busy = mine.reduce((k, x) => k + x.busy, 0);
+    return `<div role="button" tabindex="0" aria-expanded="${!zoneOff.has(f.group)}" class="zone${zoneOff.has(f.group) ? " off" : ""}" data-g="${esc(f.group)}" style="--c:${groupColor(f.group)}" title="${esc(t("눌러서 이 묶음의 층 접기·펴기"))}">
+      <i class="fa-solid fa-chevron-down"></i><b>${esc(groupName(f.group))}</b><small>${t("층 {n}개", { n: mine.length })}${busy ? ` · ${t("{n}명 근무 중", { n: busy })}` : ""}</small></div>`;
+  };
   const lobby = `<div class="lobby"><span class="doors"></span><small>LOBBY</small><span id="lobbyHosts">${state.hosts.map(h => `<span class="chip${h.conflict ? " conflict" : ""}"${h.conflict ? ` title="${esc(t("같은 이름의 다른 컴퓨터가 보내려 했습니다. 한쪽 .env 의 CLAUDE_OFFICE_HOST 를 바꾸세요"))}"` : ""}><span class="dot ${h.online ? "on" : "off"}"></span>${esc(h.host)}${h.conflict ? " ⚠" : ""}</span>`).join(" ")}</span></div><div class="street"></div>`;
-  setHTML($("floors"), (up.map(story).join("") || (down.length ? "" : `<div class="muted" style="padding:16px">${t("보이는 세션이 없습니다.")}</div>`)) + lobby +
-    (down.length ? `<div class="under-sign"><i class="fa-solid fa-stairs"></i> ${t("지하 · 1시간 넘게 쉬는 층")}</div>` + down.map(story).join("") : ""));
+  const rank = f => f.project === floorKey ? 0 : priority(f) ? 1 : plans.get(f.project)?.late ? 2 : f.tg ? 5 : f.under ? 4 : 3;
+  const grid = $("floors");
+  let html;
+  if (COLUMN.matches) {
+    // 왼쪽 세로 칸: 빌딩처럼 위층부터 지하까지 층 순서 그대로. 묶음 머리글과 지하 표지는 층 사이에 끼운다
+    const under = fl.filter(f => f.n <= 0).sort((a, b) => b.n - a.n);
+    html = up.map(f => zone(f) + story(f)).join("")
+      + (under.length ? `<div class="under-sign"><i class="fa-solid fa-stairs"></i>${t("지하 · 1시간 넘게 쉬는 층")}</div>` : "") + under.map(story).join("");
+    updateNavigation($("zones"), lobby);
+  } else {
+    html = fl.slice().sort((a, b) => rank(a) - rank(b) || b.n - a.n).map(story).join("");
+    updateNavigation($("zones"), up.map(zone).join("") + lobby);
+  }
+  if (updateNavigation(grid, html || `<div class="muted">${t("보이는 세션이 없습니다.")}</div>`)) fitCards();
   tickTimes($("floors"), now);
   renderLimits();
   renderSys();
-  fitBuilding();
+
   // 엘리베이터 칸을 지금 보는 층으로 옮긴다(위치가 바뀌면 미끄러지듯 이동)
   if (!(transit && transit.phase === "ride")) placeCar(floorKey);
   const f = fl.find(x => x.project === floorKey);
   setHTML($("floorBadge"), f ? `<span class="badge" style="--h:${floorHue(f.n)}">${floorLabel(f.n)}</span><b>${esc(f.project)}</b>${gitBadge(f.git)}<small>${esc(f.host || "")} · ${t("세션 {n}개", { n: realN(f) })}</small>` : "");
 }
-// 왼쪽 빌딩을 스크롤 없이 보이게: 넉넉한 밀도부터 들어갈 때까지 줄인다.
-// full = 이름·상태·창문 세 줄, row = 한 줄에 창문 3개까지, tight = 한 줄에 근무/세션 숫자만(지붕·로비도 줄인다).
-// tight 로도 넘치면 tight 그대로 스크롤한다. 같은 작업 안에서 바꿔 재므로 화면이 깜박이지 않는다
-const FITS = ["full", "row", "tight"];
-function fitBuilding() {
-  const bldg = $("floors").closest(".bldg"), tower = bldg.querySelector(".tower"), was = bldg.dataset.fit;
-  for (const f of FITS) {
-    bldg.dataset.fit = f;
-    if (tower.scrollHeight <= tower.clientHeight + 1) break;
+// 넓은 화면에서는 층 목록이 왼쪽 세로 칸(엘리베이터), 좁은 화면(휴대폰)에서는 위쪽 카드 격자다
+const COLUMN = matchMedia("(min-width: 861px)");
+// 첫 행부터 현재 층과 승인을 기다리거나 막힌 층을 고정한다.
+const tower = $("floors").closest(".tower");
+function fitCards() {
+  const grid = $("floors"), width = tower.clientWidth;
+  if (!width) return;
+  const count = grid.querySelectorAll(".story:not(.zhide)").length;
+  const pinned = grid.querySelectorAll(".pinned");
+  if (COLUMN.matches) {
+    // 세로 칸: 한 줄에 한 층. 칸 높이에 다 들어가는 가장 넉넉한 높이를 고르고, 그래도 넘치면 가장 낮은 높이로 두고 스크롤한다
+    const extra = [...grid.querySelectorAll(".zone, .under-sign")].reduce((h, el) => h + el.offsetHeight + 4, 0);
+    const room = tower.clientHeight - extra - 6;
+    const height = [96, 60].find(h => count * (h + 4) <= room) || 46;
+    grid.style.setProperty("--cols", 1);
+    grid.style.setProperty("--card", height + "px");
+    grid.dataset.density = height > 70 ? "full" : height > 50 ? "mid" : "small";
+    tower.classList.toggle("overflow", tower.scrollHeight > tower.clientHeight + 1);
+    pinned.forEach(el => el.style.top = "");
+    return;
   }
-  if (bldg.dataset.fit !== was && floorKey && !(transit && transit.phase === "ride")) placeCar(floorKey);
+  const closed = width > 820 && document.querySelector(".app").classList.contains("left-closed");
+  const normal = Math.max(1, Math.floor((width + 5) / (width < 600 ? 119 : count <= 8 ? 155 : 136)));
+  const crowded = pinned.length > normal * (width < 600 ? 3 : 2);
+  const cols = Math.max(1, Math.min(count, crowded ? Math.max(normal, Math.floor(width / 90)) : normal));
+  const rows = Math.ceil(count / cols);
+  const height = crowded ? 21 : closed ? 46 : width < 600 ? 44 : rows <= 1 ? 110 : rows === 2 ? 67 : 46;
+  grid.style.setProperty("--cols", cols);
+  grid.style.setProperty("--card", height + "px");
+  grid.dataset.density = crowded ? "mini" : height > 70 ? "full" : height > 50 ? "mid" : "small";
+  tower.classList.toggle("overflow", tower.scrollHeight > tower.clientHeight + 1);
+  pinned.forEach((el, i) => el.style.top = Math.floor(i / cols) * (height + 5) + "px");
 }
-// 창 크기가 바뀌면 다시 맞춘다. 빌딩 틀(.bldg)을 본다 — 안쪽(.tower)은 밀도에 따라 스스로 커지고 줄어서 고리가 생긴다
-new ResizeObserver(() => { if (state) fitBuilding(); }).observe(document.querySelector(".bldg"));
-$("floors").addEventListener("click", e => {
+new ResizeObserver(() => {
+  fitCards();
+  if (floorKey && transit?.phase !== "ride") placeCar(floorKey);
+}).observe(tower);
+COLUMN.addEventListener("change", () => { if (state) renderFloors(floors()); setPanel("left", document.querySelector(".app").classList.contains("left-closed")); });
+for (const [id, dir] of [["prevFloors", -1], ["nextFloors", 1]]) {
+  $(id).onclick = () => tower.scrollBy({ top: dir * tower.clientHeight * .7, behavior: "smooth" });
+}
+const zoneOff = new Set();   // 접어 둔 구역(묶음 이름). 이 브라우저에 기억한다
+try { for (const g of JSON.parse(localStorage.getItem("office.zoneOff") || "[]")) zoneOff.add(g); } catch (_) {}
+$("floors").closest(".bldg").addEventListener("click", e => {
+  const z = e.target.closest(".zone");
+  if (z) {
+    const g = z.dataset.g;
+    if (zoneOff.has(g)) zoneOff.delete(g); else zoneOff.add(g);
+    try { localStorage.setItem("office.zoneOff", JSON.stringify([...zoneOff])); } catch (_) {}
+    renderFloors(floors());
+    return;
+  }
   const f = e.target.closest("[data-p]");
   if (!f) return;
   if (playing) rotateAt = Date.now();  // 손으로 고른 층은 한 간격 동안 머문다
@@ -1761,7 +1845,7 @@ function personRow(key, a, ch, st, title, sub, now, isSub) {
     <span class="av" style="--c:${ch ? ch.color : "#64748b"}">${ch ? avatarSmall(ch, st) : ""}</span>
     <span class="body"><span class="r1"><b>${esc(title)}</b><span class="st st-${st}">${label}</span></span>
     <span class="r2">${esc(line)}</span>
-    <span class="r3">${esc(sub)} · ${t("도구 {n}회", { n: a.tools || 0 })} · ${agoSpan(a.since || null)}${todoCount(a.todos)}${!isSub && ctxPct(a) != null ? ` · <span class="ctxp lv-${ctxLevel(ctxPct(a))}">ctx ${ctxPct(a)}%</span>` : ""}</span></span></li>`;
+    <span class="r3">${isSub ? "" : workTag(a)}${esc(sub)} · ${t("도구 {n}회", { n: a.tools || 0 })} · ${agoSpan(a.since || null)}${todoCount(a.todos)}${!isSub && ctxPct(a) != null ? ` · <span class="ctxp lv-${ctxLevel(ctxPct(a))}">ctx ${ctxPct(a)}%</span>` : ""}</span></span></li>`;
 }
 function avatarSmall(ch, st) {
   const l = lookFor(ch, st);
@@ -1856,6 +1940,13 @@ function setupSteps(h) {
     { t: t("사용 한도 막대 (터미널 CLI 전용)"), note: t("터미널(CLI)에서 연 세션만 값을 보냅니다 — 상태 표시줄은 터미널 화면 기능이라 VS Code 등 IDE 확장 세션에서는 돌지 않습니다"), items: [
       { ok: frac(su && su.statusline, su && su.roots), label: t("상태 표시줄을 건 설정 폴더 {a}/{b}곳", { a: su ? su.statusline : "?", b: su ? su.roots : "?" }), fix: t("claude-office 저장소 폴더에서 실행 (원래 상태 표시줄은 이어서 보임)"), copy: cmd("statusline", "--statusline") },
       { ok: mine.some(a => a.limits), label: t("사용 한도 값을 받는 중"), fix: t("터미널(CLI)의 구독 계정 세션에서 답변이 한 번 오면 채워짐(IDE 확장 세션·API 키 계정은 값 없음)") }] },
+    // 「일정」 탭: 프로젝트의 Claude 가 /progress 스킬로 일정 파일을 쓰고, 수집기가 그것을 읽어 보낸다
+    { t: t("일정·진척 스킬 (/progress)"), note: t("「일정」 탭에 프로젝트마다 진척률·다음 마일스톤·기한이 나옵니다"), items: [
+      su && su.progressSkill == null ? { ok: false, label: t("일정을 지원하는 수집기"), fix: reinstall }
+        : { ok: frac(su && su.progressSkill, su && su.roots), label: t("스킬을 넣은 설정 폴더 {a}/{b}곳", { a: su ? su.progressSkill : "?", b: su ? su.roots : "?" }),
+            fix: t("claude-office 저장소 폴더에서 실행 — 설정 폴더의 skills/progress 에 스킬 파일을 넣는다. 새로 시작한 세션부터 /progress 로 쓴다"), copy: cmd("progressSkill", "--progress") },
+      { ok: (state.progress || []).length > 0, label: t("일정 파일이 있는 프로젝트 {n}개", { n: (state.progress || []).length }),
+        fix: t("프로젝트의 Claude 세션에서 아래를 실행하면 그 프로젝트가 「일정」 탭에 나온다"), copy: "/progress" }] },
   ];
 }
 function stepState(st) {
@@ -1900,7 +1991,7 @@ function renderRuleBox() {
   }).join("") || `<p class="muted">${t("아직 연결된 컴퓨터가 없습니다.")}</p>`;
   setHTML($("ruleBox"), `<div class="pane-head">${t("설정 점검")}<small>${t("위에서부터 순서대로")}</small></div>
     <p class="muted">${t("컴퓨터마다 무엇이 되어 있는지 수집기가 알려 줍니다(1분마다 다시 확인). 3번부터는 쓰고 싶은 것만 하면 됩니다.")}</p>
-    ${html}<div class="setup-host"><h4><i class="fa-solid fa-display"></i> ${t("이 브라우저")}</h4><ol class="steps">${stepHTML(browserStep(), 7)}</ol></div>`);
+    ${html}<div class="setup-host"><h4><i class="fa-solid fa-display"></i> ${t("이 브라우저")}</h4><ol class="steps">${stepHTML(browserStep(), 8)}</ol></div>`);
 }
 // 점검표의 「지금 켜기」: 관리 화면과 같은 설정을 토큰으로 저장한다(허브 쓰기 토큰 필요)
 async function enableConfig(key, b) {
@@ -1931,12 +2022,26 @@ function todoList(todos) {
   return `<h4>${t("할 일")} <span class="todo-n">${done}/${todos.length}</span></h4><ol class="todos">` + todos.map(t =>
     `<li class="${t.st}"><i class="fa-solid fa-${icon[t.st] || "circle"}"></i><span>${esc(t.s)}</span></li>`).join("") + `</ol>`;
 }
+// 세션 상세의 작업 종류: 자동으로 붙은 것을 사람이 바꿀 수 있다(허브 쓰기 토큰 필요). '자동으로'는 고른 것을 지운다
+function workBox(a) {
+  const w = workOf(a);
+  if (!w) return "";
+  return `<div class="wk-row" style="--c:${WORK[w][1]}"><i class="fa-solid fa-tag"></i>${t("작업 종류")}
+    <select data-work-host="${esc(a.host)}" data-work-id="${esc(a.id)}" title="${esc(t("세션 제목·할 일·쓴 도구로 자동 분류합니다. 직접 고르면 그 값으로 고정됩니다"))}">${Object.entries(WORK).map(([k, [n]]) => `<option value="${k}"${k === w ? " selected" : ""}>${esc(n)}</option>`).join("")}<option value="">${t("자동으로 되돌리기")}</option></select></div>`;
+}
+document.addEventListener("change", async e => {
+  const s = e.target.closest("select[data-work-id]"); if (!s) return;
+  const r = await tokenFetch("/api/atlas/work", { method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ host: s.dataset.workHost, session: s.dataset.workId, work: s.value }) }).catch(() => null);
+  if (!r || !r.ok) { alert(t("바꾸지 못했습니다") + (r ? ` (${r.status})` : "")); rerenderPeople(); }
+});
 function detailCard(a, ch, now) {
   const recent = (a.recent || []).map(r => `<li><span class="t">${esc(r.tool)}</span><span class="g">${esc(r.target)}</span><span class="a">${r.ts ? agoSpan(r.ts) : ""}</span></li>`).join("");
   return `<div class="detail"><div class="dh"><span class="av big" style="--c:${ch ? ch.color : "#64748b"}">${ch ? avatarSmall(ch, stateOf(a)) : ""}</span>
     <span><b>${esc(a.title || a.name)}</b><small>${esc(a.name)} · ${esc(ch ? Office.label(ch.name) : "")} · PID ${esc(a.pid)}</small></span>
     ${a.resume ? `<button class="copy resume" data-resume="${esc(a.resume)}" title="${esc(t("이 세션을 다시 여는 명령을 복사합니다(터미널에 붙여 넣기)"))}\n${esc(a.resume)}"><i class="fa-solid fa-terminal"></i> ${t("다시 열기")}</button>` : ""}</div>
     ${sessionMeta(a)}
+    ${workBox(a)}
     ${a.kind === "approval" ? `<div class="approval-note"><i class="fa-solid fa-hand"></i> ${t("권한 승인을 기다리는 중")}${a.tool ? ` · <code>${esc(a.tool)}</code>` : ""}${a.target ? ` · ${esc(a.target)}` : ""} · ${agoSpan(a.since || null, t("째"))}<small>${t("그 컴퓨터의 터미널에서 승인하거나 거절하면 풀립니다.")}</small>${approvalBox(a)}</div>` : ""}
     ${tgBindBox(a)}
     ${clashes().has(a.id) ? `<div class="clash-note"><i class="fa-solid fa-code-merge"></i>${t("다른 세션도 같은 파일을 방금 고쳤습니다 — 서로 덮어쓰지 않게 확인하세요.")}<small>${clashText(clashes().get(a.id))}</small></div>` : ""}
@@ -2020,59 +2125,29 @@ $("detail").addEventListener("click", e => {
 $("people").addEventListener("click", e => { const s = e.target.closest("[data-k]"); if (s) select(s.dataset.k); });
 
 // ---------- 오른쪽 패널 탭 ----------
-// 사람들 · 세션(고른 세션의 상세 + 메시지) · 활동 로그 · 안내. 마지막에 본 탭은 이 브라우저에 기억한다
-// 오른쪽 패널은 위(지금 층: 사람들·세션·로그)와 아래(모든 층: 남은 일·안내) 두 칸. 칸마다 탭 하나가 켜진다
-const TABS = ["people", "session", "log"], TABS2 = ["left", "legend"];
+// 탭 한 줄에 지금 층(사람들 · 세션 · 로그)과 모든 층 공통(남은 일 · 일정 · 소식 · 안내). 마지막에 본 탭은 이 브라우저에 기억한다
+const TABS = ["people", "session", "log", "left", "plan", "news", "legend"];
 function showTab(name) {
-  const bottom = TABS2.includes(name);
-  if (!bottom && !TABS.includes(name)) name = "people";
-  const box = document.querySelector(bottom ? ".rp.bottom" : ".rp.top");
+  if (!TABS.includes(name)) name = "people";
+  const box = document.querySelector("aside.right .rp");
   box.querySelectorAll(".tabs [data-tab]").forEach(b => {
     const on = b.dataset.tab === name;
     b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false");
   });
   box.querySelectorAll(".pane[data-pane]").forEach(p => p.classList.toggle("on", p.dataset.pane === name));
-  if (bottom) setBottomMin(false);   // 접힌 아래 칸의 탭을 누르면 편다
   if (name === "left") requestAnimationFrame(fitLeft);
+  if (name === "news") renderFeed();
   if (name === "people") requestAnimationFrame(fitPeople);
-  try { localStorage.setItem(bottom ? "office.tab2" : "office.tab", name); } catch (_) {}
+  try { localStorage.setItem("office.tab", name); } catch (_) {}
 }
 document.addEventListener("click", e => { const b = e.target.closest(".rp .tabs [data-tab]"); if (b) showTab(b.dataset.tab); });
-// 위아래 칸 경계: 끌어서 아래 칸 높이를 바꾸고(이 브라우저에 기억), 아주 낮추거나 두 번 누르면 아래 칸을 탭만 남기고 접는다
-const RPANEL = document.querySelector("aside.right");
-function setBottomMin(on) {
-  RPANEL.classList.toggle("bottom-min", on);
-  try { localStorage.setItem("office.rpMin", on ? "1" : "0"); } catch (_) {}
-}
-try {
-  const h = +localStorage.getItem("office.rpBottom");
-  if (h > 0) RPANEL.style.setProperty("--bh", h + "px");
-  if (localStorage.getItem("office.rpMin") === "1") RPANEL.classList.add("bottom-min");
-} catch (_) {}
-$("rpGrip").addEventListener("pointerdown", e => {
-  const g = e.currentTarget; g.setPointerCapture(e.pointerId);
-  const move = ev => {
-    const r = RPANEL.getBoundingClientRect(), h = Math.round(r.bottom - ev.clientY - 14);
-    if (h < 70) { setBottomMin(true); return; }
-    setBottomMin(false);
-    const v = Math.min(h, r.height - 160);
-    RPANEL.style.setProperty("--bh", v + "px");
-    try { localStorage.setItem("office.rpBottom", String(v)); } catch (_) {}
-  };
-  const up = () => { g.removeEventListener("pointermove", move); g.removeEventListener("pointerup", up); };
-  g.addEventListener("pointermove", move); g.addEventListener("pointerup", up);
-});
-$("rpGrip").addEventListener("dblclick", () => setBottomMin(!RPANEL.classList.contains("bottom-min")));
 function updateSessionTab(a) {
   if ($("sessionEmpty").hidden !== !!a) $("sessionEmpty").hidden = !!a;
   if ($("tabSessionDot").className !== (a ? "dot" : "")) $("tabSessionDot").className = a ? "dot" : "";   // 고른 세션이 있으면 탭에 점
 }
-let savedTab = "people", savedTab2 = "left";
-try { savedTab = localStorage.getItem("office.tab") || "people"; savedTab2 = localStorage.getItem("office.tab2") || "left"; } catch (_) {}
-if (savedTab === "legend") { savedTab = "people"; savedTab2 = "legend"; }   // 예전엔 안내가 위 탭이었다
-const keepMin = RPANEL.classList.contains("bottom-min");
-showTab(savedTab); showTab(savedTab2);
-if (keepMin) setBottomMin(true);
+let savedTab = "people";
+try { savedTab = localStorage.getItem("office.tab") || "people"; } catch (_) {}
+showTab(savedTab);
 updateSessionTab(null);
 
 // ---------- 고른 세션에 메시지 보내기 ----------
@@ -2154,19 +2229,31 @@ function renderLegend() {
 
 // 이름표·말풍선이 겹치면 뒤에 선 사람(화면 위쪽) 것을 위로 비켜 올린다. 크기는 글이 바뀔 때만 잰다.
 function layoutLabels(list) {
+  const width = canvas.clientWidth, height = canvas.clientHeight;
   list.sort((a, b) => b.y - a.y);   // 앞(화면 아래)에 선 사람부터 자리를 잡는다
   const boxes = [];
   for (const p of list) {
     const lab = p.ac.lab;
-    if (lab._w === undefined || lab._dirty) { lab._w = lab.offsetWidth; lab._h = lab.offsetHeight; lab._dirty = false; }
+    if (lab._w === undefined || lab._dirty || lab._compact !== (width <= 600)) { lab._compact = width <= 600; lab._w = lab.offsetWidth; lab._h = lab.offsetHeight; lab._dirty = false; }
     let y = p.y;
     // '나'는 자리에 고정된 사람이라 비키지 않는다
     const visible = p.ac !== me.actor && !lab.classList.contains("quiet") && !lab.classList.contains("gone") && lab._h > 0;
     if (visible) {
+      if (width <= 600 && p.x >= 0 && p.x <= width)
+        p.x = clamp(p.x, lab._w / 2 + 4, width - lab._w / 2 - 4);
       for (let guard = 0; guard < 12; guard++) {
         const hit = boxes.find(b => p.x - lab._w / 2 < b.x1 && p.x + lab._w / 2 > b.x0 && y - lab._h < b.y1 && y > b.y0);
         if (!hit) break;
         y = hit.y0 - 2;
+      }
+      // 위쪽 공간이 부족하면 이미 놓인 말풍선 아래의 빈 곳을 찾는다.
+      if (y < lab._h + 6 && p.y >= 0 && p.y <= height) {
+        y = lab._h + 6;
+        for (const b of [...boxes].sort((a, b) => a.y0 - b.y0)) {
+          if (p.x - lab._w / 2 < b.x1 && p.x + lab._w / 2 > b.x0 && y - lab._h < b.y1 && y > b.y0)
+            y = b.y1 + lab._h + 3;
+        }
+        if (y > height) y = Math.max(lab._h + 6, p.y);
       }
       boxes.push({ x0: p.x - lab._w / 2, x1: p.x + lab._w / 2, y0: y - lab._h, y1: y });
     }
@@ -2177,16 +2264,16 @@ function layoutLabels(list) {
   }
 }
 
-// ---------- 최근 소식(아래 서랍) ----------
+// ---------- 최근 소식(오른쪽 패널의 탭) + 넓게 보기 창(타임라인·요약·지도) ----------
 // 모든 층의 세션이 일을 마친(근무 → 휴식) 때, 시작한(휴식 → 근무) 때, 새로 생기거나 끝난 때를 최신 순으로 모은다.
 // 처음 열 때는 지금 상태로 채운다: 쉬는 세션 = 마지막으로 마친 시각, 일하는 세션 = 시작 시각(근사).
 const FEED_MAX = 300;
 const feed = [];                 // {ts, type: done|start|new|end|approval, id, project, title, say, tool}
 const feedKind = new Map();      // 세션 id -> 지난번 근무 여부
 const feedAppr = new Map();      // 세션 id -> 지난번 승인 대기 여부
-let feedOpen = false, feedFilter = "all", feedSeenTs = 0, feedQuery = "", feedView = "news", tlScope = "floor", tlWin = 600;
-try { const fv = localStorage.getItem("office.feedView"); feedView = fv === "tl" || fv === "sum" ? fv : "news"; tlScope = localStorage.getItem("office.tlScope") === "busy" ? "busy" : "floor"; tlWin = +localStorage.getItem("office.tlWin") === 1800 ? 1800 : 600; } catch (_) {}
-try { feedOpen = localStorage.getItem("office.feed") === "1"; feedSeenTs = +localStorage.getItem("office.feedSeen") || 0; } catch (_) {}
+let feedOpen = false, feedFilter = "all", feedSeenTs = 0, feedQuery = "", feedView = "tl", tlScope = "floor", tlWin = 600;   // feedOpen·feedView = 넓게 보기 창(타임라인·요약·지도)
+try { const fv = localStorage.getItem("office.feedView"); feedView = fv === "sum" || fv === "map" ? fv : "tl"; tlScope = localStorage.getItem("office.tlScope") === "busy" ? "busy" : "floor"; tlWin = +localStorage.getItem("office.tlWin") === 1800 ? 1800 : 600; } catch (_) {}
+try { feedOpen = localStorage.getItem("office.wide") === "1"; feedSeenTs = +localStorage.getItem("office.feedSeen") || 0; } catch (_) {}
 const feedCompacts = new Map();  // 세션 id -> 지난번 압축 횟수
 const FEED_ICON = { done: "circle-check", start: "circle-play", new: "plus", end: "power-off", approval: "hand", compact: "compress" };
 const FEED_WORD = { done: t("작업 완료"), start: t("작업 시작"), new: t("새 세션"), end: t("세션 종료"), approval: t("승인 대기"), compact: t("컨텍스트 압축") };
@@ -2234,17 +2321,10 @@ function renderFeed() {
   const fl = state ? floors() : [];
   const floorN = new Map(fl.map(f => [f.project, f.n]));
   const sorted = [...feed].sort((a, b) => b.ts - a.ts);
-  const recent = sorted.filter(e => now - e.ts < 3600);
-  const done = recent.filter(e => e.type === "done").length, start = recent.filter(e => e.type === "start").length;
-  setHTML($("feedCounts"), (done ? `<span class="done" title="${t("최근 1시간 완료")}">${t("완료")} ${done}</span>` : "") +
-    (start ? `<span class="start" title="${t("최근 1시간 시작")}">${t("시작")} ${start}</span>` : ""));
-  const top = sorted[0];
-  setHTML($("feedLatest"), top ? `<i class="fa-solid fa-${FEED_ICON[top.type]}"></i> ${esc(top.title)} · ${FEED_WORD[top.type]} · ${agoSpan(top.ts, t(" 전"))}` : "");
-  tickTimes($("feedLatest"), now);
-  if (!feedOpen) return;
-  renderTimeline();
-  renderSummary();
-  if (feedView !== "news") return;
+  // 탭의 숫자 = 소식 탭을 마지막으로 본 뒤에 생긴 소식. 탭을 보고 있는 동안은 바로 본 것으로 친다
+  const shown = newsShown(), fresh = shown ? 0 : sorted.filter(e => e.ts > feedSeenTs).length;
+  setHTML($("newsN"), fresh ? (fresh > 99 ? "99+" : String(fresh)) : "");
+  if (feedOpen) { renderTimeline(); renderSummary(); renderMap(); }
   const q = feedQuery.trim().toLowerCase();
   const list = sorted.filter(e => (feedFilter === "all" || (feedFilter === "life" ? e.type === "new" || e.type === "end" : e.type === feedFilter)) &&
     (!q || [e.title, e.project, e.say, e.tool, FEED_WORD[e.type]].some(v => v && String(v).toLowerCase().includes(q))));
@@ -2258,8 +2338,9 @@ function renderFeed() {
       <span class="what">${what}</span></li>`;
   }).join("") || `<li class="empty">${q || feedFilter !== "all" ? t("조건에 맞는 소식이 없습니다.") : t("아직 소식이 없습니다.")}</li>`);
   tickTimes($("feedList"), now);
+  if (shown && sorted[0] && sorted[0].ts > feedSeenTs) markNewsSeen();   // 새 소식은 한 번 강조해 보여 준 뒤 본 것으로 친다
 }
-// 끌어서 정한 높이(px). 0 이면 기본(무대의 42%)
+// 끌어서 정한 높이(px). 0 이면 CSS 기본 높이
 let feedH = 0;
 try { feedH = +localStorage.getItem("office.feedH") || 0; } catch (_) {}
 const FEED_MIN = 40, FEED_CLOSE_BELOW = 84;
@@ -2268,17 +2349,30 @@ function applyFeedH() {
   if (feedOpen && feedH) st.style.setProperty("--feedH", Math.min(feedH, st.clientHeight - 90) + "px");
   else st.style.removeProperty("--feedH");
 }
+const newsShown = () => !!document.querySelector('.rp .pane.on[data-pane="news"]');
+function markNewsSeen() {
+  feedSeenTs = Date.now() / 1000 - skew;
+  try { localStorage.setItem("office.feedSeen", String(feedSeenTs)); } catch (_) {}
+}
+function syncWideBtns() {
+  $("wideBtns").querySelectorAll("[data-v]").forEach(x => { const on = feedOpen && x.dataset.v === feedView; x.classList.toggle("on", on); x.setAttribute("aria-pressed", on ? "true" : "false"); });
+}
 function setFeedOpen(on) {
   feedOpen = on;
   $("stage").classList.toggle("feed-open", on);
   applyFeedH();
-  $("feedToggle").setAttribute("aria-expanded", on ? "true" : "false");
+  syncWideBtns();
   renderFeed();
-  if (on) { feedSeenTs = Date.now() / 1000 - skew; try { localStorage.setItem("office.feedSeen", String(feedSeenTs)); } catch (_) {} }
-  try { localStorage.setItem("office.feed", on ? "1" : "0"); } catch (_) {}
-  setTimeout(resize, 260);   // 서랍 높이가 바뀌어도 3D 화면 크기는 그대로(무대 위에 겹친다). 라벨 위치만 다시
+  try { localStorage.setItem("office.wide", on ? "1" : "0"); } catch (_) {}
+  kick();
 }
-$("feedToggle").onclick = () => setFeedOpen(!feedOpen);
+// 위쪽 띠의 버튼: 누르면 그 보기를 띄우고, 떠 있는 보기를 다시 누르면 닫는다
+$("wideBtns").addEventListener("click", e => {
+  const b = e.target.closest("[data-v]"); if (!b) return;
+  if (feedOpen && feedView === b.dataset.v) { setFeedOpen(false); return; }
+  setFeedView(b.dataset.v); setFeedOpen(true);
+});
+$("feedClose").onclick = () => setFeedOpen(false);
 // 위쪽 가장자리를 끌어 높이 조절. 아주 낮추면 접히고, 접힌 상태에서 끌어올리면 펼쳐진다
 $("feedGrip").addEventListener("pointerdown", e => {
   e.preventDefault();
@@ -2288,7 +2382,6 @@ $("feedGrip").addEventListener("pointerdown", e => {
   let h = startH;
   const move = ev => {
     h = Math.max(FEED_MIN, Math.min(st.clientHeight - 90, startH + (startY - ev.clientY)));
-    if (!feedOpen && h > FEED_CLOSE_BELOW) { feedOpen = true; st.classList.add("feed-open"); renderFeed(); }
     st.style.setProperty("--feedH", h + "px");
     kick();
   };
@@ -2309,10 +2402,10 @@ function setPanel(side, closed) {
   const app = document.querySelector(".app"), btn = $(side === "left" ? "toggleLeft" : "toggleRight");
   app.classList.toggle(side + "-closed", closed);
   const toLeft = side === "left" ? !closed : closed;   // 화살표는 누르면 패널이 움직일 방향
-  btn.innerHTML = `<i class="fa-solid fa-chevron-${toLeft ? "left" : "right"}"></i>`;
+  btn.innerHTML = `<i class="fa-solid fa-chevron-${side === "left" && !COLUMN.matches ? (closed ? "down" : "up") : toLeft ? "left" : "right"}"></i>`;
   btn.title = side === "left" ? (closed ? t("빌딩 패널 펼치기") : t("빌딩 패널 접기")) : (closed ? t("오른쪽 패널 펼치기") : t("오른쪽 패널 접기"));
   try { localStorage.setItem("office.panel." + side, closed ? "1" : "0"); } catch (_) {}
-  if (side === "left" && !closed && floorKey) placeCar(floorKey);   // 다시 보이면 엘리베이터 칸 위치를 맞춘다
+  if (side === "left" && floorKey) { fitCards(); placeCar(floorKey); }   // 다시 보이면 엘리베이터 칸 위치를 맞춘다
 }
 for (const side of ["left", "right"]) {
   let closed = false;
@@ -2321,10 +2414,10 @@ for (const side of ["left", "right"]) {
   $(side === "left" ? "toggleLeft" : "toggleRight").onclick = () =>
     setPanel(side, !document.querySelector(".app").classList.contains(side + "-closed"));
 }
-$("feedFilter").addEventListener("click", e => {
+$("newsFilter").addEventListener("click", e => {
   const b = e.target.closest("[data-f]"); if (!b) return;
   feedFilter = b.dataset.f;
-  $("feedFilter").querySelectorAll("[data-f]").forEach(x => x.classList.toggle("on", x === b));
+  $("newsFilter").querySelectorAll("[data-f]").forEach(x => x.classList.toggle("on", x === b));
   renderFeed();
 });
 $("feedSearch").addEventListener("input", e => { feedQuery = e.target.value; renderFeed(); });
@@ -2342,8 +2435,9 @@ function durText(sec) {
 }
 function setFeedView(v) {
   feedView = v;
-  for (const k of ["news", "tl", "sum"]) $("stage").classList.toggle("view-" + k, v === k);
+  for (const k of ["tl", "sum", "map"]) $("stage").classList.toggle("view-" + k, v === k);
   $("feedView").querySelectorAll("[data-v]").forEach(x => x.classList.toggle("on", x.dataset.v === v));
+  syncWideBtns();
   try { localStorage.setItem("office.feedView", v); } catch (_) {}
   renderFeed();
 }
@@ -2359,8 +2453,9 @@ function fmtActive(sec) {
 function sumRows(days) {   // 여러 날을 프로젝트별로 더한다
   const by = new Map();
   for (const d of days) for (const [p, v] of Object.entries(d.projects)) {
-    const r = by.get(p) || { project: p, active: 0, tools: 0, add: 0, del: 0, out: 0, sessions: 0 };
+    const r = by.get(p) || { project: p, active: 0, tools: 0, add: 0, del: 0, out: 0, sessions: 0, work: {} };
     for (const k of ["active", "tools", "add", "del", "out", "sessions"]) r[k] += v[k] || 0;
+    for (const [k, s] of Object.entries(v.work || {})) r.work[k] = (r.work[k] || 0) + s;
     by.set(p, r);
   }
   return [...by.values()].sort((a, b) => b.active - a.active || b.tools - a.tools);
@@ -2400,8 +2495,22 @@ function renderSummary() {
       <td><span class="share" style="width:${Math.round(r.active / maxP * 48)}px"></span>${esc(fmtActive(r.active))}</td><td>${r.tools ? r.tools.toLocaleString() : "–"}</td>
       <td>${r.add || r.del ? `<span class="add">+${r.add.toLocaleString()}</span> <span class="del">−${r.del.toLocaleString()}</span>` : "–"}</td><td>${r.out ? fmtTok(r.out) : "–"}</td><td>${r.sessions}</td></tr>`).join("") +
     `</tbody></table>` : `<div class="empty">${t("아직 기록이 없습니다. 허브가 세션을 본 때부터 셉니다.")}</div>`;
+  // 분류별 집계: 묶음(프로젝트의 활동 시간을 묶음으로 더함)과 작업 종류(그 종류의 세션이 일하던 시간)
+  const cut = (title, items) => {
+    const xs = items.filter(x => x[2] > 0).sort((a, b) => b[2] - a[2]), mx = Math.max(1, ...xs.map(x => x[2]));
+    return xs.length ? `<div class="cut"><h5>${esc(title)}</h5>${xs.map(([name, color, sec]) =>
+      `<div class="cr" style="--c:${color}"><span class="cn" title="${esc(name)}">${esc(name)}</span><span class="cb"><i style="width:${Math.max(2, Math.round(sec / mx * 100))}%"></i></span><em>${esc(fmtActive(sec))}</em></div>`).join("")}</div>` : "";
+  };
+  const byGroup = new Map(), byWork = {};
+  for (const r of rows) {
+    const g = groupOf(r.project);
+    byGroup.set(g, (byGroup.get(g) || 0) + r.active);
+    for (const [k, s] of Object.entries(r.work)) if (WORK[k]) byWork[k] = (byWork[k] || 0) + s;
+  }
+  const cuts = (atlasOf().groups.length ? cut(t("묶음별 활동 시간"), [...byGroup].map(([g, s]) => [groupName(g), groupColor(g), s])) : "") +
+    cut(t("작업 종류별 활동 시간"), Object.entries(byWork).map(([k, s]) => [WORK[k][0], WORK[k][1], s]));
   setHTML($("summary"), `<div class="tiles">${tiles}</div><div class="proj">${table}</div>
-    <div class="week"><h5>${t("하루 활동 시간 · 최근 7일")}</h5><div class="bars">${bars}</div><div class="days">${labels}</div></div>`);
+    <div class="side"><div class="week"><h5>${t("하루 활동 시간 · 최근 7일")}</h5><div class="bars">${bars}</div><div class="days">${labels}</div></div>${cuts}</div>`);
 }
 $("sumScope").addEventListener("click", e => {
   const b = e.target.closest("[data-s]"); if (!b) return;
@@ -2409,6 +2518,100 @@ $("sumScope").addEventListener("click", e => {
   renderSummary();
 });
 $("summary").addEventListener("click", e => { const r = e.target.closest("tr[data-p]"); if (r) gotoFloor(r.dataset.p); });
+// ---------- 지도: 묶음 > 층 > 세션을 타일 한 화면에 ----------
+// 넓이는 세션 수. 「묶음별」은 묶음 안에 층을, 「작업 종류별」은 작업 종류 안에 그 일을 하는 층을 놓는다. 타일을 누르면 그 층으로 간다
+let mapMode = "group";
+try { mapMode = localStorage.getItem("office.mapMode") === "work" ? "work" : "group"; } catch (_) {}
+// 값에 비례한 넓이로, 되도록 정사각형에 가깝게 나눈다(큰 것부터 넣는다)
+function treemap(items, x, y, w, h) {
+  const out = [], sum = items.reduce((s, i) => s + i.v, 0);
+  if (!sum || w <= 0 || h <= 0) return out;
+  const scale = w * h / sum;
+  let rest = items.map(i => ({ ...i, area: i.v * scale }));
+  const worst = (row, side) => {
+    const s = row.reduce((a, r) => a + r.area, 0), big = Math.max(...row.map(r => r.area)), small = Math.min(...row.map(r => r.area));
+    return Math.max(side * side * big / (s * s), s * s / (side * side * small));
+  };
+  while (rest.length) {
+    const side = Math.min(w, h);
+    let n = 1;
+    while (n < rest.length && worst(rest.slice(0, n + 1), side) <= worst(rest.slice(0, n), side)) n++;
+    const row = rest.slice(0, n), thick = row.reduce((a, r) => a + r.area, 0) / side;
+    let off = 0;
+    for (const r of row) {
+      const len = r.area / thick;
+      out.push(w >= h ? { ...r, x, y: y + off, w: thick, h: len } : { ...r, x: x + off, y, w: len, h: thick });
+      off += len;
+    }
+    if (w >= h) { x += thick; w -= thick; } else { y += thick; h -= thick; }
+    rest = rest.slice(n);
+  }
+  return out;
+}
+function renderMapAi() {
+  const ai = atlasOf().ai || {}, now = Date.now() / 1000 - skew;
+  const note = ai.running ? t("정리하는 중 {d}/{n}", { d: ai.done || 0, n: ai.total || 0 })
+    : ai.error ? `<span class="err" title="${esc(t(ai.error))}">${esc(t(ai.error))}</span>`
+    : ai.at ? t("{x} 전에 정리함", { x: shortDur(Math.max(0, now - ai.at)) }) : "";
+  const tip = !ai.ready ? t("허브 컴퓨터에서 Claude CLI 를 찾지 못했습니다. 관리 화면에서 묶음을 직접 정할 수 있습니다")
+    : t("허브 컴퓨터의 Claude CLI 로 층을 묶음으로 나누고 세션의 작업 종류를 다시 붙입니다. 직접 고친 것은 그대로 둡니다");
+  setHTML($("mapAi"), `<button id="mapAiBtn" title="${esc(tip)}"${ai.running || !ai.ready ? " disabled" : ""}><i class="fa-solid fa-wand-magic-sparkles"></i> ${t("AI로 정리")}</button><small>${note}</small>`);
+}
+function renderMap() {
+  if (!feedOpen || feedView !== "map" || !state) return;
+  $("mapMode").querySelectorAll("[data-m]").forEach(b => b.classList.toggle("on", b.dataset.m === mapMode));
+  renderMapAi();
+  const box = $("atlasMap"), W = box.clientWidth, H = box.clientHeight;
+  if (W < 40 || H < 40) return;
+  const fl = floors().filter(f => !f.tg), GAP = 6, HEAD = 20;
+  const sessions = fl.flatMap(f => f.agents.filter(a => !a.virtual).map(a => ({ a, f })));
+  if (!sessions.length) { setHTML(box, `<div class="empty">${t("보이는 세션이 없습니다.")}</div>`); return; }
+  // 바깥 상자(묶음 또는 작업 종류) → 안쪽 타일(층)
+  const outer = new Map();
+  for (const s of sessions) {
+    const key = mapMode === "work" ? (workOf(s.a) || "other") : s.f.group;
+    const o = outer.get(key) || { key, tiles: new Map(), n: 0 };
+    const tl = o.tiles.get(s.f.project) || { f: s.f, list: [] };
+    tl.list.push(s.a); o.tiles.set(s.f.project, tl); o.n++;
+    outer.set(key, o);
+  }
+  const total = sessions.length;
+  const boxes = [...outer.values()].map(o => ({ ...o, v: Math.max(o.n, total * .08),
+    name: mapMode === "work" ? WORK[o.key][0] : groupName(o.key), color: mapMode === "work" ? WORK[o.key][1] : groupColor(o.key) })).sort((a, b) => b.v - a.v);
+  const html = treemap(boxes, 0, 0, W + GAP, H + GAP).map(b => {
+    const bw = b.w - GAP, bh = b.h - GAP;
+    const tiles = [...b.tiles.values()].map(x => ({ ...x, v: Math.max(x.list.length, b.n * .12) })).sort((p, q) => q.v - p.v);
+    const inner = treemap(tiles, 0, HEAD, bw + 2, bh - HEAD + 2).map(x => {
+      const w = x.w - 2, h = x.h - 2, busy = x.list.filter(a => a.kind !== "idle").length;
+      const lines = h > 44 && w > 90 ? `<ul>${x.list.slice().sort((p, q) => (q.kind !== "idle") - (p.kind !== "idle")).slice(0, Math.max(1, Math.floor((h - 24) / 16))).map(a => {
+        const st = stateOf(a);
+        return `<li><i style="--sc:${STATE_COLOR[st]}"></i>${esc(a.title || a.name)}</li>`;
+      }).join("")}</ul>` : "";
+      return `<button class="mt${busy ? " busy" : ""}${x.f.project === floorKey ? " cur" : ""}" data-p="${esc(x.f.project)}" style="left:${x.x.toFixed(1)}px;top:${x.y.toFixed(1)}px;width:${w.toFixed(1)}px;height:${h.toFixed(1)}px"
+        title="${esc(x.f.project)} · ${esc(t("세션 {n}개", { n: x.list.length }))}${busy ? " · " + esc(t("{n}명 근무 중", { n: busy })) : ""}">
+        ${w > 40 && h > 18 ? `<span class="mn"><b>${esc(x.f.project)}</b>${w > 80 ? `<em>${busy ? busy + "/" : ""}${x.list.length}</em>` : ""}</span>` : ""}${lines}</button>`;
+    }).join("");
+    return `<section class="mg" style="left:${b.x.toFixed(1)}px;top:${b.y.toFixed(1)}px;width:${bw.toFixed(1)}px;height:${bh.toFixed(1)}px;--c:${b.color}">
+      <h5><i></i><b title="${esc(b.name)}">${esc(b.name)}</b><em>${b.n}</em></h5>${inner}</section>`;
+  }).join("");
+  const hint = mapMode === "group" && !atlasOf().groups.length
+    ? `<p class="map-hint">${t("아직 묶음이 없습니다. 「AI로 정리」를 누르거나 관리 화면에서 묶음을 만들면 층이 묶음별로 나뉩니다.")}</p>` : "";
+  setHTML(box, html + hint);
+}
+$("mapMode").addEventListener("click", e => {
+  const b = e.target.closest("[data-m]"); if (!b) return;
+  mapMode = b.dataset.m; try { localStorage.setItem("office.mapMode", mapMode); } catch (_) {}
+  renderMap();
+});
+$("atlasMap").addEventListener("click", e => { const b = e.target.closest("[data-p]"); if (b) gotoFloor(b.dataset.p); });
+$("mapAi").addEventListener("click", async e => {
+  const b = e.target.closest("#mapAiBtn"); if (!b || b.disabled) return;
+  if (!confirm(t("프로젝트 이름과 세션 제목·할 일 제목이 Anthropic 으로 전송되고, 허브 컴퓨터에 로그인된 Claude 구독 사용량이 조금 듭니다. 정리할까요?"))) return;
+  b.disabled = true;
+  const r = await tokenFetch("/api/atlas/ai", { method: "POST" }).catch(() => null);
+  if (!r || !r.ok) { const j = r ? await r.json().catch(() => ({})) : {}; alert(t("시작하지 못했습니다: ") + (j.detail ? t(j.detail) : (r ? r.statusText : t("연결 실패")))); b.disabled = false; }
+});
+new ResizeObserver(() => renderMap()).observe($("atlasMap"));
 function renderTimeline() {
   if (!feedOpen || feedView !== "tl" || !state || !cfg) return;
   const now = Date.now() / 1000 - skew, from = now - tlWin;
@@ -2514,26 +2717,27 @@ function attention() {
 }
 function renderAttention() {
   if (!state) return;
-  if (replay) { setHTML($("attn"), ""); $("attnList").hidden = true; return; }   // 다시보기 중에는 지난 일이라 모으지 않는다
+  if (replay) { updateNavigation($("attn"), ""); $("attnList").hidden = true; return; }   // 다시보기 중에는 지난 일이라 모으지 않는다
   const now = Date.now() / 1000 - skew, list = attention();
   const by = k => list.filter(x => x.type === k);
-  setHTML($("attn"), ATTN_ORDER.filter(k => by(k).length).map(k =>
-    `<button class="ac ac-${k}${attnOpen === k ? " on" : ""}" data-t="${k}" title="${ATTN[k].word} — ${t("눌러서 목록")}"><i class="fa-solid fa-${ATTN[k].icon}"></i>${ATTN[k].short} <b>${by(k).length}</b></button>`).join(""));
+  updateNavigation($("attn"), ATTN_ORDER.filter(k => by(k).length || k === "approval" || k === "stalled").map(k =>
+    `<button ${by(k).length ? "" : "disabled"} aria-expanded="${attnOpen === k}" class="ac ac-${k}${attnOpen === k ? " on" : ""}" data-t="${k}" title="${ATTN[k].word} — ${t("눌러서 목록")}"><i class="fa-solid fa-${ATTN[k].icon}"></i>${k === "approval" ? ATTN[k].word : ATTN[k].short} <b>${by(k).length}</b></button>`).join(""));
   if (attnOpen && !by(attnOpen).length) attnOpen = "";
   const floorN = new Map(floors().map(f => [f.project, f.n]));
   const items = attnOpen ? by(attnOpen) : [];
-  setHTML($("attnList"), items.length ? items.map(x => {
+  updateNavigation($("attnList"), items.length ? items.map(x => {
     const n = floorN.get(x.a.project);
     const what = x.type === "approval" ? `${x.a.tool ? esc(x.a.tool) + " · " : ""}${agoSpan(x.ts || null, t("째"))}`
       : x.type === "clash" ? clashText(x.cs)
       : x.type === "ask" ? `${agoSpan(x.ts, t(" 전"))}${x.a.say ? ` · ${esc(x.a.say)}` : ""}`
       : x.type === "stalled" ? `${t("조용한 지")} ${agoSpan(x.a.lastActivity)}` : `${agoSpan(x.ts, t(" 전"))}${x.a.say ? ` · ${esc(x.a.say)}` : ""}`;
-    return `<li data-id="${esc(x.a.id)}" data-p="${esc(x.a.project)}">${n ? `<span class="badge" style="--h:${floorHue(n)}">${floorLabel(n)}</span>` : ""}
+    return `<li role="button" tabindex="0" data-id="${esc(x.a.id)}" data-p="${esc(x.a.project)}">${n ? `<span class="badge" style="--h:${floorHue(n)}">${floorLabel(n)}</span>` : ""}
       <span class="w"><b>${esc(x.a.title || x.a.name)}</b><small>${what}</small></span></li>`;
-  }).join("") + (attnOpen === "done" ? `<li class="all" data-all="1"><i class="fa-solid fa-check-double"></i> ${t("모두 확인")}</li>` : "") : "");
+  }).join("") + (attnOpen === "done" ? `<li role="button" tabindex="0" class="all" data-all="1"><i class="fa-solid fa-check-double"></i> ${t("모두 확인")}</li>` : "") : "");
   $("attnList").hidden = !items.length;
   tickTimes($("attn"), now); tickTimes($("attnList"), now);
   renderLeft();
+  renderPlan();
   // 브라우저 탭 제목에도 '나를 기다리는 수'(승인 + 확인 안 한 완료)
   const n = by("approval").length + by("done").length;
   const ttl = (n ? `(${n}) ` : "") + t("Claude 사무실");
@@ -2633,7 +2837,7 @@ renderAlertBtn();
 // 글을 쓰는 칸에서는 동작하지 않는다. ? 로 목록
 const KEYS = [
   ["↑ ↓", t("위층·아래층")], ["1 – 9", t("그 층으로")], ["Space", t("층 순회 재생·정지")], ["A", t("나를 기다리는 다음 세션으로")],
-  ["F", t("최근 소식 펼치기·접기")], ["T", t("타임라인 보기")], ["/", t("소식 검색")], ["[  ]", t("왼쪽·오른쪽 패널 접기")], ["M", t("소리·알림 바꾸기")], ["L", t("남은 일 한눈에")], ["Esc", t("선택 풀기·창 닫기")], ["?", t("이 목록")],
+  ["F", t("소식 탭 보기")], ["T", t("타임라인 띄우기·닫기")], ["/", t("소식 검색")], ["[  ]", t("왼쪽·오른쪽 패널 접기")], ["M", t("소리·알림 바꾸기")], ["L", t("남은 일 한눈에")], ["Esc", t("선택 풀기·창 닫기")], ["?", t("이 목록")],
 ];
 function renderKeys() {
   setHTML($("keysList"), KEYS.map(([k, d]) => `<li><kbd>${k}</kbd><span>${d}</span></li>`).join(""));
@@ -2656,6 +2860,11 @@ document.addEventListener("keydown", e => {
   if (t instanceof Element && t.closest("input, textarea, select, [contenteditable]")) return;
   if (!state) return;
   const k = e.key;
+  if ((k === "Enter" || k === " ") && t.matches(".bldg [role=button], #attnList li")) {
+    e.preventDefault();
+    t.click();
+    return;
+  }
   if (k === "?") { toggleKeys(); }
   else if (k === "Escape") { if (!$("memModal").hidden) setMemModal(false); else if (!$("limModal").hidden) setLimitModal(false); else if (!$("keys").hidden) toggleKeys(false); else if (attnOpen) { attnOpen = ""; renderAttention(); } else if (selected) select(selected); }
   else if (k === "ArrowUp") stepFloor(1);
@@ -2667,9 +2876,9 @@ document.addEventListener("keydown", e => {
     const i = list.findIndex(x => x.a.id === selected);
     const x = list[(i + 1) % list.length]; jumpTo(x.a.id, x.a.project);
   }
-  else if (k === "f" || k === "F") setFeedOpen(!feedOpen);
-  else if (k === "t" || k === "T") { if (!feedOpen) setFeedOpen(true); setFeedView(feedView === "tl" ? "news" : "tl"); }
-  else if (k === "/") { if (!feedOpen) setFeedOpen(true); setFeedView("news"); $("feedSearch").focus(); }
+  else if (k === "f" || k === "F") showTab("news");
+  else if (k === "t" || k === "T") { if (feedOpen && feedView === "tl") setFeedOpen(false); else { setFeedView("tl"); setFeedOpen(true); } }
+  else if (k === "/") { showTab("news"); $("feedSearch").focus(); }
   else if (k === "[") setPanel("left", !document.querySelector(".app").classList.contains("left-closed"));
   else if (k === "]") setPanel("right", !document.querySelector(".app").classList.contains("right-closed"));
   else if (k === "m" || k === "M") $("alertBtn").click();
@@ -2698,7 +2907,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) { la
 function frame(t) {
   if (!busyScene(t) && t - lastT < IDLE_FRAME_MS) { requestAnimationFrame(frame); return; }
   const dt = Math.min(0.12, (t - lastT) / 1000); lastT = t;  // 느린 기기에서도 걸음이 늦어지지 않게
-  const w = stage.clientWidth, h = stage.clientHeight;
+  const w = stage.clientWidth, h = canvas.clientHeight;
   const all = me.actor ? [...actors.values(), me.actor] : [...actors.values()];
   const placed = [];
   for (const ac of all) {
@@ -2731,7 +2940,7 @@ function frame(t) {
   leds.forEach((l, i) => { l.material.emissiveIntensity = 0.4 + 0.6 * (Math.sin(t / 180 + i * 1.7) > 0.2 ? 1 : 0); });
   if (globe) globe.rotation.y += dt * 0.6;
   if (transit && me.actor) stepTransit(t);
-  if (transit && transit.phase === "ride") followCar();
+
   if (dirtyLooks && state) { dirtyLooks = false; for (const ac of actors.values()) ac.lookKey = ""; apply(false); }
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
@@ -2741,7 +2950,7 @@ function frame(t) {
 // 웹폰트가 늦게 오면 간판을 다시 그린다(캔버스는 폰트가 준비된 뒤에만 아이콘 글리프를 그린다)
 document.fonts.load(`900 50px ${FA_FONT}`).then(() => { updateSigns.sig = null; if (cfg) updateSigns(); }).catch(() => {});
 buildOffice();
-new ResizeObserver(resize).observe(stage);
+new ResizeObserver(resize).observe(canvas);
 resize();
 requestAnimationFrame(frame);
 // ---------- 오래 띄워 둔 화면의 메모리 정리 ----------
@@ -2824,7 +3033,7 @@ function scheduleReconnect() {
 const agentKey = a => a.host + "/" + a.id;
 function applyPatch(base, p) {
   const s = { ...base, version: p.version, now: p.now, hosts: p.hosts };
-  for (const k of ["config", "messaging", "messages"]) if (k in p) s[k] = p[k];
+  for (const k of ["config", "messaging", "messages", "progress", "atlas"]) if (k in p) s[k] = p[k];
   const by = new Map(base.agents.map(a => [agentKey(a), a]));
   for (const k of p.del || []) by.delete(k);
   const fresh = [];
@@ -2927,6 +3136,8 @@ function leftItems() {
     if (a.kind !== "idle" && a.kind !== "approval") tags.push(["work", STATE_WORD[stateOf(a)] || ""]);
     else if (!needs) tags.push(["idle", t("쉬는 중") + " · " + shortDur(Date.now() / 1000 - skew - (a.since || a.lastActivity || 0))]);
     if (left.length) tags.push(["todo", t("할 일 {d}/{n}", { d: (a.todos || []).length - left.length, n: (a.todos || []).length })]);
+    const wk = workOf(a);
+    if (wk && wk !== "other") tags.push(["wk", WORK[wk][0], WORK[wk][1]]);
     const g = rows.get(a.project) || { project: a.project, f: floorOf.get(a.project), list: [], score: 0 };
     g.list.push({ a, tags, left, needs });
     g.score += (needs ? 100 : 0) + left.length;
@@ -2966,7 +3177,7 @@ function renderLeft() {
       const detail = (x.a.asks && x.a.say ? `<div class="lf-q">“${esc(x.a.say)}”</div>` : "") +
         (x.left.length ? `<ul class="lf-t">${x.left.slice().sort((p, q) => (q.st === "in_progress") - (p.st === "in_progress")).slice(0, 5).map(it => `<li class="${it.st}"><i class="fa-solid fa-${icon[it.st] || "circle"}"></i>${esc(it.s)}</li>`).join("")}${x.left.length > 5 ? `<li>${t("외 {n}개", { n: x.left.length - 5 })}</li>` : ""}</ul>` : "");
       return `<div class="lf-s${detail ? " has" : ""}${leftOpen.has(x.a.id) ? " open" : ""}" data-id="${esc(x.a.id)}" data-p="${esc(x.a.project)}">
-      <div class="lf-h">${detail ? `<i class="fa-solid fa-chevron-right lf-chev"></i>` : ""}${x.tags.map(([k, w]) => `<span class="lf-tag ${k}">${esc(w)}</span>`).join("")}<b>${esc(x.a.title || x.a.name)}</b>
+      <div class="lf-h">${detail ? `<i class="fa-solid fa-chevron-right lf-chev"></i>` : ""}${x.tags.map(([k, w, c]) => `<span class="lf-tag ${k}"${c ? ` style="--c:${c}"` : ""}>${esc(w)}</span>`).join("")}<b>${esc(x.a.title || x.a.name)}</b>
         <button class="lf-go" title="${esc(t("이 세션으로"))}"><i class="fa-solid fa-arrow-right"></i></button></div>
       ${detail ? `<div class="lf-d">${detail}</div>` : ""}
     </div>`;
@@ -2983,6 +3194,80 @@ document.addEventListener("click", e => {
   row.classList.toggle("open", leftOpen.has(id));
 });
 new ResizeObserver(() => fitLeft()).observe(document.querySelector('.pane[data-pane="left"]'));
+// ---------- 일정: 프로젝트마다 진척률·다음 마일스톤·기한 ----------
+// 프로젝트의 Claude 가 progress 스킬로 쓴 일정 파일을 수집기가 읽어 보낸다(state.progress). 진척률 = 완료한 마일스톤 / 전체.
+// 기한이 지난 프로젝트부터, 그다음 기한이 가까운 순. 다 끝난 프로젝트는 맨 아래. 줄을 누르면 마일스톤이 펼쳐진다
+const planOpen = new Set();
+const PLAN_STALE_SEC = 7 * 86400;   // 이보다 오래 안 고친 일정은 '갱신 필요'
+function daysLeft(due, now) {       // 오늘부터 그 날까지(음수 = 지남). 기한이 없으면 null
+  if (!due) return null;
+  const [y, m, d] = due.split("-").map(Number), n = new Date(now * 1000);
+  return Math.round((new Date(y, m - 1, d) - new Date(n.getFullYear(), n.getMonth(), n.getDate())) / 86400000);
+}
+const ddayText = n => n < 0 ? `D+${-n}` : n === 0 ? "D-DAY" : `D-${n}`;
+function planItems() {
+  const now = Date.now() / 1000 - skew, floorOf = new Map((state ? floors() : []).map(f => [f.project, f]));
+  return ((state && state.progress) || []).map(r => {
+    const open = r.ms.filter(m => m.st !== "completed"), fin = !open.length;
+    const cur = open.find(m => m.st === "in_progress") || open[0] || null;
+    const left = fin ? null : daysLeft((cur && cur.due) || r.due, now);   // 다음 마일스톤의 기한, 없으면 전체 기한
+    const late = !fin && (open.some(m => daysLeft(m.due, now) < 0 && m.due) || (r.due && daysLeft(r.due, now) < 0));
+    return { r, f: floorOf.get(r.project), cur, left, fin, late: !!late, stale: !fin && now - r.ts > PLAN_STALE_SEC, now };
+  }).sort((x, y) => y.late - x.late || x.fin - y.fin || (x.left ?? 99999) - (y.left ?? 99999) || x.r.project.localeCompare(y.r.project));
+}
+// 그 프로젝트의 일정을 고쳐 달라고 부탁할 세션: 메시지를 받을 수 있는 세션 가운데 쉬는 것부터
+function planSession(project) {
+  if (!state || !(state.messaging || {}).ready) return null;
+  const xs = state.agents.filter(a => a.project === project && !a.virtual && !a.hostStale && a.canMessage);
+  return xs.find(a => a.kind === "idle") || xs[0] || null;
+}
+function renderPlan() {
+  const items = planItems(), late = items.filter(x => x.late).length, badge = $("planN");
+  setText(badge, late ? (late > 9 ? "9+" : String(late)) : "");
+  const tip = late ? t("기한이 지난 프로젝트 {n}개", { n: late }) : "";
+  if (badge.title !== tip) badge.title = tip;
+  setHTML($("planSum"), items.length ? `${t("프로젝트")} <b>${items.length}</b> · ${t("기한 지남")} <b>${late}</b> · ${t("평균 진척")} <b>${Math.round(items.reduce((k, x) => k + x.r.pct, 0) / items.length)}%</b>` : "");
+  const icon = { completed: "circle-check", in_progress: "circle-play", pending: "circle" };
+  const noSkill = state && state.hosts.some(h => h.online && h.setup && !(h.setup.progressSkill >= h.setup.roots));
+  setHTML($("planList"), items.map(x => {
+    const r = x.r, tag = x.fin ? `<span class="lf-tag fin">${t("완료")}</span>`
+      : x.left == null ? "" : `<span class="lf-tag ${x.left < 0 ? "late" : x.left <= 7 ? "soon" : "idle"}" title="${esc((x.cur && x.cur.due) || r.due)}">${ddayText(x.left)}</span>`;
+    const can = planSession(r.project);
+    return `<div class="pl-s${planOpen.has(r.project) ? " open" : ""}${x.late ? " late" : ""}${x.fin ? " fin" : ""}" data-p="${esc(r.project)}">
+      <div class="pl-h"><i class="fa-solid fa-chevron-right pl-chev"></i>${x.f ? `<span class="badge" style="--h:${floorHue(x.f.n)}">${floorLabel(x.f.n)}</span>` : ""}<b class="nm">${esc(r.project)}</b>${tag}<span class="pl-pct">${r.pct}%</span></div>
+      <div class="pl-bar" title="${esc(t("마일스톤 {d}/{n}", { d: r.done, n: r.total }))}"><i style="width:${r.pct}%"></i></div>
+      <div class="pl-n">${x.cur ? `${t("다음")} <b>${esc(x.cur.t)}</b> · ` : ""}${t("마일스톤 {d}/{n}", { d: r.done, n: r.total })}${x.stale ? ` · <span class="warn">${t("갱신 필요")}</span>` : ""}</div>
+      <div class="pl-d">
+        ${r.goal ? `<p><i class="fa-solid fa-flag"></i> ${esc(r.goal)}${r.due ? ` · ${esc(r.due)}` : ""}</p>` : ""}
+        <ul class="pl-ms">${r.ms.map(m => `<li class="${m.st}${m.st !== "completed" && m.due && daysLeft(m.due, x.now) < 0 ? " late" : ""}"><i class="fa-solid fa-${icon[m.st]}"></i><span>${esc(m.t)}</span>${m.due ? `<small>${esc(m.due.slice(5))}</small>` : ""}</li>`).join("")}</ul>
+        ${r.next ? `<p><i class="fa-solid fa-arrow-right"></i> ${esc(r.next)}</p>` : ""}
+        ${r.risk ? `<p class="risk"><i class="fa-solid fa-triangle-exclamation"></i> ${esc(r.risk)}</p>` : ""}
+        <div class="pl-f"><span>${t("{x} 전 갱신", { x: shortDur(Math.max(0, x.now - r.ts)) })} · ${esc(r.host)}</span>
+          ${x.f ? `<button class="copy" data-plan-go><i class="fa-solid fa-arrow-right"></i> ${t("이 층으로")}</button>` : ""}
+          <button class="copy" data-plan-ask title="${esc(can ? t("이 프로젝트의 세션에 일정을 다시 정리해 달라고 보냅니다") : t("그 프로젝트의 Claude 세션에 붙여 넣으세요"))}"><i class="fa-solid fa-${can ? "rotate" : "copy"}"></i> ${can ? t("갱신 요청") : t("/progress 복사")}</button></div>
+      </div></div>`;
+  }).join("") || `<p class="muted">${t("아직 일정이 없습니다. 프로젝트의 Claude 세션에서 /progress 를 실행하면 그 프로젝트의 진척률·다음 마일스톤·기한이 여기에 나옵니다.")}</p>` +
+    (noSkill ? `<div class="rule-hint"><p><i class="fa-solid fa-circle-info"></i> ${t("일정·진척 스킬(/progress)을 아직 넣지 않은 설정 폴더가 있습니다. 「안내」 탭 설정 점검의 명령 한 줄로 넣을 수 있습니다.")}</p>
+      <button class="copy" data-goto-tab="legend"><i class="fa-solid fa-list-check"></i> ${t("설정 점검 열기")}</button></div>` : ""));
+}
+document.addEventListener("click", async e => {
+  const row = e.target.closest("#planList .pl-s"); if (!row) return;
+  const p = row.dataset.p, ask = e.target.closest("[data-plan-ask]");
+  if (e.target.closest("[data-plan-go]")) { gotoFloor(p); return; }
+  if (ask) {
+    const a = planSession(p), flash = (ic, msg) => { ask.innerHTML = `<i class="fa-solid fa-${ic}"></i> ${msg}`; };
+    if (!a) { copyText("/progress").then(() => flash("check", t("복사했습니다"))); return; }
+    if (!confirm(t("'{name}' ({host}) 세션에 일정을 다시 정리해 달라고 보낼까요?", { name: a.title || a.name, host: a.host }))) return;
+    const r = await tokenFetch("/api/sessions/message", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ host: a.host, session: a.id, text: t("progress 스킬로 이 프로젝트의 일정·진척 파일을 지금 상태에 맞게 갱신해 줘.") }) }).catch(() => null);
+    if (r && r.ok) { flash("check", t("보냈습니다")); log(a.project, `${t("나")} → ${a.title || a.name}`, t("일정 갱신 요청"), undefined, "comment"); }
+    else { const j = r ? await r.json().catch(() => ({})) : {}; alert(t("보내지 못했습니다: ") + (j.detail ? t(j.detail) : (r ? r.statusText : t("연결 실패")))); }
+    return;
+  }
+  if (e.target.closest(".pl-d")) return;   // 펼친 내용 안을 눌러도 접지 않는다(글자 고르기)
+  if (planOpen.has(p)) planOpen.delete(p); else planOpen.add(p);
+  row.classList.toggle("open", planOpen.has(p));
+});
 // ---------- 하루 다시보기 ----------
 // 허브가 15초마다 남긴 세션 상태(/api/timeline)로 그 날 사무실을 빨리감기로 다시 그린다. 그동안 실시간 소식은 liveState 에
 // 받아 두기만 하고, '실시간으로'를 누르면 그것으로 바로 돌아간다. 바깥 하늘·벽시계도 다시보기 시각을 따른다
