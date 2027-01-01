@@ -1392,6 +1392,31 @@ def test_atlas_ai_drafts_groups_and_keeps_user_choices(make_hub):
     assert c.get("/api/state").json()["atlas"]["work"]["m1/s1"] == "fix"
 
 
+def test_atlas_skips_and_prunes_throwaway_folders(make_hub):
+    mod, c = make_hub(TOKEN)
+    _titles(c, ("s1", "shop", "결제 화면", "idle"), ("s2", "claude-aa", "방금 연 폴더", "idle"))
+    day = mod.time.strftime("%Y-%m-%d")
+    for p, sec in (("claude-1c", 2.3), ("claude-2d", 2.3), ("claude-aa", 2.3), ("blog", 900)):
+        mod.stats.days.setdefault(day, {})[p] = {"active": sec}
+    by = lambda g, who="ai": {"g": g, "by": who}
+    mod.atlas.data["groups"] = ["제품", "임시", "내 묶음"]
+    mod.atlas.data["projects"] = {"shop": by("제품"), "claude-1c": by("임시"), "claude-2d": by("제품", "user"), "claude-aa": by("제품")}
+    asked = []
+
+    def fake(system, prompt, schema):
+        data = json.loads(prompt)
+        asked.append(data)
+        return {"labels": []} if "sessions" in data else {"items": [{"project": "blog", "group": "제품"}]}
+
+    mod.atlas.ask = fake
+    assert mod.atlas.start(wait=True)
+    d = c.get("/api/atlas").json()
+    assert d["ai"]["error"] == ""
+    assert d["groups"] == ["제품", "내 묶음"]                      # 비게 된 묶음만 지운다
+    assert set(d["projects"]) == {"shop", "claude-2d", "claude-aa", "blog"}   # 사람이 넣은 것·지금 떠 있는 것은 남는다
+    assert [p["project"] for p in asked[0]["projects"]] == ["blog"]
+
+
 def test_atlas_ai_error_is_reported_and_missing_cli_is_503(make_hub, monkeypatch):
     mod, c = make_hub(TOKEN)
     _titles(c, ("s1", "shop", "결제 화면", "idle"))

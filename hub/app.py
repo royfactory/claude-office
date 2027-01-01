@@ -538,6 +538,9 @@ stats = Stats()
 
 
 # ---------- 분류(층 묶음·작업 종류) ----------
+ATLAS_MIN_SEC = 300   # 지금 떠 있지 않은 프로젝트는 이만큼 일한 적이 있어야 분류한다(임시 폴더 거르기)
+
+
 class _AtlasOps:
     """분류 모듈(atlas.py)이 허브에 묻는 것."""
     loop: asyncio.AbstractEventLoop | None = None   # AI 정리는 다른 스레드에서 돈다 — 화면에 알릴 때 이 루프로 넘긴다
@@ -549,7 +552,7 @@ class _AtlasOps:
 
     @staticmethod
     def projects() -> list[dict]:
-        """아는 프로젝트 전부: 지금 보이는 세션, 일정 파일, 최근 30일 요약에 나온 것. hints 는 AI 가 성격을 짐작할 세션 제목·목표."""
+        """분류할 프로젝트: 지금 보이는 세션, 일정 파일, 최근 30일에 합쳐서 5분 넘게 일한 것. hints 는 AI 가 성격을 짐작할 세션 제목·목표."""
         hints: dict[str, list] = {}
         for a in _AtlasOps.agents():
             if a.get("project"):
@@ -557,11 +560,24 @@ class _AtlasOps:
         for r in hub.plan():
             hints.setdefault(r["project"], []).append(r.get("goal") or "")
         cut = time.strftime("%Y-%m-%d", time.localtime(time.time() - 30 * 86400))
-        for d, projs in stats.days.items():
-            if d >= cut:
-                for p in projs:
-                    hints.setdefault(p, [])
+        for p, sec in _AtlasOps._active(cut).items():
+            if sec >= ATLAS_MIN_SEC:
+                hints.setdefault(p, [])
         return [{"project": p, "hints": [h for h in v if h]} for p, v in sorted(hints.items()) if p and p != "?"]
+
+    @staticmethod
+    def _active(since: str = "") -> dict[str, float]:
+        out: dict[str, float] = {}
+        for d, projs in list(stats.days.items()):
+            if d >= since:
+                for p, r in list(projs.items()):
+                    out[p] = out.get(p, 0) + (r.get("active") or 0)
+        return out
+
+    @staticmethod
+    def brief() -> set[str]:
+        """남은 기록을 다 합쳐도 잠깐만 일한 프로젝트. 자동 실행이 하루 하나씩 만드는 임시 폴더(claude-1c 등) 같은 것."""
+        return {p for p, sec in _AtlasOps._active().items() if sec < ATLAS_MIN_SEC}
 
     @staticmethod
     def english() -> bool:

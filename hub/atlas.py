@@ -266,6 +266,7 @@ class Atlas:
             en = self.ops.english()
             known = self.ops.projects()
             agents = [a for a in self.ops.agents() if a.get("id")]
+            self._prune({r["project"] for r in known})
             fixed = {p for p, v in self.data["projects"].items() if v.get("by") == "user"}
             loose = [r for r in known if r["project"] not in self.data["projects"]]
             todo = []
@@ -309,6 +310,16 @@ class Atlas:
         finally:
             self.job.update(running=False, at=int(time.time()))
             self.ops.changed()
+
+    def _prune(self, known: set) -> None:
+        """AI 가 넣은 임시 폴더를 빼고, 그래서 비게 된 묶음도 지운다. 사람이 정한 배정과 원래 비어 있던 묶음은 둔다."""
+        old = self.data["projects"]
+        drop = {p for p in self.ops.brief() - known if p in old and old[p].get("by") != "user"}
+        if not drop:
+            return
+        new = {p: v for p, v in old.items() if p not in drop}
+        gone = {old[p]["g"] for p in drop} - {v["g"] for v in new.values()}
+        self.data["groups"], self.data["projects"] = [g for g in self.data["groups"] if g not in gone], new
 
     @staticmethod
     def _hints(rows: list) -> list:

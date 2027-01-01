@@ -952,6 +952,8 @@
     .left .sysbar, .left .limits { flex: none; margin: 0 -8px; border-top: 1px solid var(--border-2); background: rgba(9,17,33,.94); }
     .left .sysbar { height: 34px; padding: 0 8px; gap: 6px; } .left .limits { height: 34px; }
     .left .lim-line { padding: 0 8px; gap: 5px; font-size: 11.5px; } .left .lim-line .lim-lab { font-size: 12px; } .left .lim-line .lt { width: 18px; }
+    /* 줌 버튼은 가장자리의 접기 손잡이(폭 18px)를 비켜 두고, 넓게 보기 창이 떠 사무실이 낮아지면 가로로 눕힌다 */
+    .zoom { left: 28px; } .stage.feed-open .zoom { flex-direction: row; }
     .edge.left { top: 50%; left: 0; transform: translateY(-50%); width: 18px; height: 58px; border-radius: 0 8px 8px 0; }
   }
   /* 낮은 화면(작은 노트북): 여백·머리글을 줄여 칸마다 더 많이 보이게 한다 */
